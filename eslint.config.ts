@@ -40,6 +40,12 @@ export default defineConfig(
                 warnOnUnsupportedTypeScriptVersion: true,
             },
         },
+        rules: {
+            // with noUncheckedIndexedAccess every typed array index is
+            // number | undefined; the strict config forbids the ! assertion,
+            // this rule would forbid the `as number` that remains
+            '@typescript-eslint/non-nullable-type-assertion-style': 'off',
+        },
     },
     {
         // plain javascript files, like the plugin the cli tests load
