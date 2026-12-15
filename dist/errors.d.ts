@@ -14,11 +14,14 @@ export declare class InvalidOptionError extends WaveformError {
 export declare class InvalidInputError extends WaveformError {
     constructor(message: string, options?: ErrorOptions);
 }
-/** Downloading a URL failed, the server responded with an error status. */
+/**
+ * Downloading a URL failed: the server responded with an error status, or
+ * (status undefined) there was no response, the cause tells why.
+ */
 export declare class DownloadFailedError extends WaveformError {
     readonly url: string;
-    readonly status: number;
-    constructor(url: string, status: number, options?: ErrorOptions);
+    readonly status: number | undefined;
+    constructor(url: string, status: number | undefined, options?: ErrorOptions);
 }
 /** None of the decoders can decode the format of the audio. */
 export declare class UnsupportedFormatError extends WaveformError {

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { DecodeFailedError, DecoderUnavailableError, InvalidOptionError } from '../errors.js';
+import { DecodeFailedError, DecoderUnavailableError, InvalidOptionError, WaveformError } from '../errors.js';
 import { readFloatWavStream } from './wav-stream.js';
 function ffmpegArguments(input, sampleRate) {
     return [
@@ -102,6 +102,9 @@ async function* decodeWithFfmpeg(ffmpegPath, sampleRate, input, options) {
                     throw error;
                 }
                 throw new DecoderUnavailableError('ffmpeg', `ffmpeg could not be started (${String(error.code)}): install it, set ffmpegPath, or use the builtin decoder`, { cause: error });
+            }
+            if (inputError instanceof WaveformError) {
+                throw inputError;
             }
             if (inputError !== undefined) {
                 throw new DecodeFailedError('ffmpeg', 'reading the input failed', { cause: inputError });

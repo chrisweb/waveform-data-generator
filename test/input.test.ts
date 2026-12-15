@@ -157,3 +157,32 @@ await test('input: peek on an empty input returns no bytes', async () => {
     assert.equal(head.length, 0)
     assert.equal((await collect(bytes)).length, 0)
 })
+
+await test('input: bytes are passed on in chunks of at most 64 KiB, without copying', async () => {
+    const bytes = new Uint8Array(200_000)
+    for (const audioInput of [bytes, bytes.buffer]) {
+        const sizes: number[] = []
+        for await (const chunk of (await openInput(audioInput)).bytes) {
+            sizes.push(chunk.length)
+            assert.equal(chunk.buffer, bytes.buffer)
+        }
+        assert.deepEqual(sizes, [65536, 65536, 65536, 3392])
+    }
+})
+
+await test('input: a failed download (the network) is a DownloadFailedError without status', async () => {
+    const fetchMock = mockFetch(() => {
+        throw new TypeError('fetch failed')
+    })
+    try {
+        await assert.rejects(openInput(new URL('https://example.com/song.mp3')), (error: unknown) => {
+            assert.ok(error instanceof DownloadFailedError)
+            assert.equal(error.status, undefined)
+            assert.equal((error.cause as Error).message, 'fetch failed')
+            assert.equal(error.message, 'the download of https://example.com/song.mp3 failed')
+            return true
+        })
+    } finally {
+        fetchMock.restore()
+    }
+})

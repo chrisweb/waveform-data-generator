@@ -1,5 +1,6 @@
 import { decoder as createWavDecoder } from '@audio/decode-wav';
 import { MPEGDecoder } from 'mpg123-decoder';
+import { DecodeFailedError } from '../errors.js';
 function toChunk(channelData, samples, sampleRate) {
     return { channelData: channelData.map(channel => channel.subarray(0, samples)), sampleRate };
 }
@@ -21,17 +22,33 @@ async function* decodeWav(bytes) {
         wav.free();
     }
 }
+// mpg123 decodes what it can and reports the frames it could not decode;
+// when they are more than the decoded frames, the data is no mp3 (or
+// damaged beyond use), its peaks would be invented
+function checkErrors(errors, frames, end) {
+    // stop early when it is clear, mpg123 prints every error on the console
+    if (errors > frames && (end || errors > 16)) {
+        throw new DecodeFailedError('builtin', `the mp3 data is damaged or no mp3, ${String(errors)} frames could not be decoded`);
+    }
+}
 async function* decodeMp3(bytes) {
     const mpeg = new MPEGDecoder();
     await mpeg.ready;
+    let errors = 0;
+    let frames = 0;
     try {
         // mpg123 accepts chunks of any size, frames split between two chunks included
         for await (const chunk of bytes) {
             const decoded = mpeg.decode(chunk);
+            errors += decoded.errors.length;
+            // an mpeg 1 layer 3 frame has 1152 samples
+            frames += decoded.samplesDecoded / 1152;
+            checkErrors(errors, frames, false);
             if (decoded.samplesDecoded > 0) {
                 yield toChunk(decoded.channelData, decoded.samplesDecoded, decoded.sampleRate);
             }
         }
+        checkErrors(errors, frames, true);
     }
     finally {
         mpeg.free();

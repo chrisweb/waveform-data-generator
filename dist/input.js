@@ -3,8 +3,13 @@ import { stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DownloadFailedError, InvalidInputError } from './errors.js';
-async function* single(bytes) {
-    yield await Promise.resolve(bytes);
+// bytes in memory get passed on in slices (no copies), so that decoders
+// process them chunk by chunk like any other stream
+const sliceSize = 64 * 1024;
+async function* slices(bytes) {
+    for (let offset = 0; offset < bytes.length; offset += sliceSize) {
+        yield await Promise.resolve(bytes.subarray(offset, offset + sliceSize));
+    }
 }
 function isAsyncIterable(input) {
     return typeof input === 'object' && input !== null && Symbol.asyncIterator in input;
@@ -26,14 +31,21 @@ async function openFile(filePath, signal) {
     return { bytes: stream, path };
 }
 async function download(url, signal) {
-    const response = await fetch(url, signal === undefined ? {} : { signal });
+    let response;
+    try {
+        response = await fetch(url, signal === undefined ? {} : { signal });
+    }
+    catch (error) {
+        // no response at all, the cause tells why (the network, an abort, ...)
+        throw new DownloadFailedError(url.href, undefined, { cause: error });
+    }
     if (!response.ok) {
         // the body is an error page, not the audio
         await response.body?.cancel();
         throw new DownloadFailedError(url.href, response.status);
     }
     if (response.body === null) {
-        return { bytes: single(new Uint8Array(0)) };
+        return { bytes: slices(new Uint8Array(0)) };
     }
     return { bytes: response.body };
 }
@@ -56,10 +68,10 @@ export async function openInput(input, signal) {
         throw new InvalidInputError(`the protocol ${input.protocol} is not supported, use a file path, a file: URL or an http(s): URL`);
     }
     if (input instanceof Uint8Array) {
-        return { bytes: single(input) };
+        return { bytes: slices(input) };
     }
     if (input instanceof ArrayBuffer) {
-        return { bytes: single(new Uint8Array(input)) };
+        return { bytes: slices(new Uint8Array(input)) };
     }
     if (input instanceof Blob) {
         return { bytes: input.stream() };
@@ -97,17 +109,17 @@ export async function peek(bytes, length) {
         offset += part.length;
     }
     async function* rest() {
-        yield* buffered;
-        if (done) {
-            return;
-        }
         try {
+            yield* buffered;
+            if (done) {
+                return;
+            }
             for (let result = await iterator.next(); result.done !== true; result = await iterator.next()) {
                 yield result.value;
             }
         }
         finally {
-            // the consumer stopped early, release the source
+            // also when the consumer stops early: release the source
             await iterator.return?.();
         }
     }

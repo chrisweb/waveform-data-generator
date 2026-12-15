@@ -50,7 +50,7 @@ With both: `decoder` also takes a list, the first decoder that can decode the fo
 const result = await generatePeaks(audio, { decoder: [builtinDecoder(), ffmpegDecoder()] })
 ```
 
-The format gets recognized by the content of the file, never by its extension.
+The format gets recognized by the content of the file (behind an ID3 tag, when there is one), never by its extension.
 
 ### Inputs
 
@@ -90,7 +90,7 @@ Every peak covers the same number of samples, the samples after the last whole p
 
 ### Decoders
 
-**`builtinDecoder()`** from `waveform-data-generator/builtin` decodes WAV (with [@audio/decode-wav](https://www.npmjs.com/package/@audio/decode-wav)) and MP3 (with [mpg123-decoder](https://www.npmjs.com/package/mpg123-decoder), WebAssembly) in-process, chunk by chunk. It needs no binary, which makes it the decoder for serverless functions.
+**`builtinDecoder()`** from `waveform-data-generator/builtin` decodes WAV (with [@audio/decode-wav](https://www.npmjs.com/package/@audio/decode-wav)) and MP3 (with [mpg123-decoder](https://www.npmjs.com/package/mpg123-decoder), WebAssembly) in-process, chunk by chunk. It needs no binary, which makes it the decoder for serverless functions. MP3 data that is damaged beyond use (more frames that can not be decoded than frames that can) is an `ERR_DECODE_FAILED` instead of invented peaks. mpg123 always decodes to two channels: a mono MP3 has a `channelCount` of 2, and with separate channels its two lists are the same.
 
 **`ffmpegDecoder(options)`** from `waveform-data-generator/ffmpeg` decodes every format ffmpeg reads, also chunk by chunk. Its options:
 
@@ -118,8 +118,8 @@ Every error is a `WaveformError` with a `code`:
 | Code | Class | When |
 | --- | --- | --- |
 | `ERR_INVALID_OPTION` | `InvalidOptionError` | an option has an invalid value, `option` names it |
-| `ERR_INVALID_INPUT` | `InvalidInputError` | the input can not be read, for example a file that does not exist |
-| `ERR_DOWNLOAD_FAILED` | `DownloadFailedError` | the server of a URL responded with an error, see `url` and `status` |
+| `ERR_INVALID_INPUT` | `InvalidInputError` | the input can not be read: a file that does not exist, a stream that fails or that does not give bytes |
+| `ERR_DOWNLOAD_FAILED` | `DownloadFailedError` | the download of a URL failed, see `url`; `status` is the error status of the server, or undefined when there was no response (the network, see `cause`) |
 | `ERR_UNSUPPORTED_FORMAT` | `UnsupportedFormatError` | none of the decoders can decode the format, see `format` and `decoders` |
 | `ERR_DECODER_UNAVAILABLE` | `DecoderUnavailableError` | a decoder can not run, for example ffmpeg is not installed |
 | `ERR_DECODE_FAILED` | `DecodeFailedError` | decoding failed, for example a damaged file; the message includes the explanation of ffmpeg |

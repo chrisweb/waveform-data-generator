@@ -1,10 +1,12 @@
+import { setImmediate } from 'node:timers/promises';
 import { DecodeFailedError, InvalidOptionError, NoAudioError, UnsupportedFormatError, WaveformError } from './errors.js';
-import { detectFormat } from './format.js';
+import { detectFormat, headLength } from './format.js';
 import { openInput, peek } from './input.js';
 import { resolvePeaksOptions } from './options.js';
 import { createPeaksAccumulator } from './peaks.js';
-// enough bytes to recognize every format detectFormat knows
-const headLength = 12;
+import { guardSource } from './source.js';
+// enough bytes to see an ID3 tag, which tells how many bytes detectFormat needs
+const startLength = 10;
 export function isDecoderPlugin(value) {
     const candidate = value;
     return typeof candidate?.name === 'string' && typeof candidate.canDecode === 'function' && typeof candidate.decode === 'function';
@@ -16,43 +18,71 @@ function resolveDecoders(decoder) {
     }
     return decoders;
 }
-async function decode(encoded, decoders, options) {
+/** Errors of a plugin that are not errors of this package become a DecodeFailedError. */
+function decoderError(decoder, error) {
+    if (error instanceof WaveformError) {
+        return error;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    return new DecodeFailedError(decoder.name, `the ${decoder.name} decoder failed: ${message}`, { cause: error });
+}
+function chooseDecoder(decoders, format) {
+    for (const decoder of decoders) {
+        let canDecode;
+        try {
+            canDecode = decoder.canDecode(format);
+        }
+        catch (error) {
+            throw decoderError(decoder, error);
+        }
+        if (canDecode) {
+            return decoder;
+        }
+    }
+    throw new UnsupportedFormatError(format, decoders.map(decoder => decoder.name));
+}
+async function decode(source, path, decoders, options) {
     const { signal } = options;
     const accumulator = createPeaksAccumulator(resolvePeaksOptions(options));
-    const { head, bytes } = await peek(encoded.bytes, headLength);
+    const start = await peek(source, startLength);
+    const { head, bytes } = await peek(start.bytes, headLength(start.head));
     if (head.length === 0) {
         throw new NoAudioError('the input is empty');
     }
     const format = detectFormat(head);
-    const decoder = decoders.find(candidate => candidate.canDecode(format));
-    if (decoder === undefined) {
-        throw new UnsupportedFormatError(format, decoders.map(candidate => candidate.name));
-    }
-    const input = encoded.path === undefined ? { bytes } : { bytes, path: encoded.path };
+    const decoder = chooseDecoder(decoders, format);
+    const input = path === undefined ? { bytes } : { bytes, path };
     try {
         // leaving the loop early (an error or an abort) closes the decoder
         for await (const chunk of decoder.decode(input, signal === undefined ? { format } : { format, signal })) {
-            signal?.throwIfAborted();
             accumulator.add(chunk);
+            // lets timers run (like the one of AbortSignal.timeout), also
+            // when the audio comes from memory and decoding never waits
+            await setImmediate();
+            signal?.throwIfAborted();
         }
     }
     catch (error) {
-        if (error instanceof WaveformError || signal?.aborted === true) {
+        if (signal?.aborted === true) {
             throw error;
         }
-        const message = error instanceof Error ? error.message : String(error);
-        throw new DecodeFailedError(decoder.name, `the ${decoder.name} decoder failed: ${message}`, { cause: error });
+        throw decoderError(decoder, error);
     }
     return accumulator.finish();
 }
 export async function generatePeaks(input, options) {
-    // invalid options get reported before anything gets read
-    resolvePeaksOptions(options);
-    const decoders = resolveDecoders(options.decoder);
+    // invalid options get reported before anything gets read; JavaScript
+    // callers can leave the options out
+    const checkedOptions = options;
+    resolvePeaksOptions(checkedOptions);
+    const decoders = resolveDecoders(checkedOptions?.decoder);
     const { signal } = options;
     try {
         const encoded = await openInput(input, signal);
-        return await decode(encoded, decoders, options);
+        const source = guardSource(encoded.bytes, signal);
+        // the decoder may not have read it all (ffmpeg reads paths itself,
+        // an unsupported format, an error): release the file, download or stream
+        return await decode(source, encoded.path, decoders, options).finally(() => source.return(undefined));
     }
     catch (error) {
         // whatever stopped because of the abort, the reason is the answer

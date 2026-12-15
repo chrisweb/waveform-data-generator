@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { mock } from 'node:test'
 import { ffmpegDecoder } from '../src/decoders/ffmpeg.js'
-import { DecodeFailedError, DecoderUnavailableError, InvalidOptionError, NotEnoughSamplesError } from '../src/errors.js'
+import { DecodeFailedError, DecoderUnavailableError, InvalidInputError, InvalidOptionError, NotEnoughSamplesError } from '../src/errors.js'
 import { generatePeaks } from '../src/generate.js'
 import { openInput } from '../src/input.js'
 import type { DecoderPlugin } from '../src/types.js'
@@ -173,8 +173,21 @@ async function* breaksOff(bytes: Uint8Array, after: number): AsyncGenerator<Uint
 
 await test('ffmpeg: a download that breaks off fails, instead of giving the peaks of the part that arrived', async () => {
     await assert.rejects(generatePeaks(breaksOff(demoBytes, 1_000_000), { decoder }), (error: unknown) => {
+        assert.ok(error instanceof InvalidInputError)
+        assert.equal((error.cause as Error).message, 'connection lost')
+        return true
+    })
+})
+
+await test('ffmpeg: a failing input of the decoder used directly is a DecodeFailedError', async () => {
+    const chunks = decoder.decode({ bytes: breaksOff(demoBytes, 1_000_000) }, { format: 'mp3' })
+    await assert.rejects(async () => {
+        for await (const chunk of chunks) {
+            assert.ok(chunk.sampleRate > 0)
+        }
+    }, (error: unknown) => {
         assert.ok(error instanceof DecodeFailedError)
-        assert.equal(error.decoder, 'ffmpeg')
+        assert.equal(error.message, 'reading the input failed')
         assert.equal((error.cause as Error).message, 'connection lost')
         return true
     })
@@ -187,7 +200,7 @@ await test('ffmpeg: an mp4 download that breaks off leaves no temporary file', a
         const m4a = new Uint8Array(await readFile(m4aPath))
         const before = await temporaryEntries()
         await assert.rejects(generatePeaks(breaksOff(m4a, 20_000), { decoder }), (error: unknown) => {
-            assert.ok(error instanceof DecodeFailedError)
+            assert.ok(error instanceof InvalidInputError)
             assert.equal((error.cause as Error).message, 'connection lost')
             return true
         })

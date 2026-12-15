@@ -151,9 +151,26 @@ export function mockFetch(handler: (url: string) => Response): { restore(): void
         if (signal === undefined || response.body === null) {
             return Promise.resolve(response)
         }
-        // like the real fetch: aborting stops the download, the body errors
-        // with the reason of the signal
-        const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>(), { signal })
+        // like the real fetch: aborting ends the download right away, the
+        // body errors with the reason of the signal
+        const reader: ReadableStreamDefaultReader<Uint8Array> = response.body.getReader()
+        const body = new ReadableStream<Uint8Array>({
+            start: (controller) => {
+                signal.addEventListener('abort', () => {
+                    controller.error(signal.reason)
+                    void reader.cancel(signal.reason)
+                }, { once: true })
+            },
+            pull: async (controller) => {
+                const { done, value } = await reader.read()
+                if (done) {
+                    controller.close()
+                } else {
+                    controller.enqueue(value)
+                }
+            },
+            cancel: reason => reader.cancel(reason),
+        })
         return Promise.resolve(new Response(body, { status: response.status, headers: response.headers }))
     })
     return {

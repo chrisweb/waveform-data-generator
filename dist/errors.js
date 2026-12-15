@@ -21,12 +21,15 @@ export class InvalidInputError extends WaveformError {
         super('ERR_INVALID_INPUT', message, options);
     }
 }
-/** Downloading a URL failed, the server responded with an error status. */
+/**
+ * Downloading a URL failed: the server responded with an error status, or
+ * (status undefined) there was no response, the cause tells why.
+ */
 export class DownloadFailedError extends WaveformError {
     url;
     status;
     constructor(url, status, options) {
-        super('ERR_DOWNLOAD_FAILED', `the download of ${url} failed with the status ${String(status)}`, options);
+        super('ERR_DOWNLOAD_FAILED', `the download of ${url} failed${status === undefined ? '' : ` with the status ${String(status)}`}`, options);
         this.url = url;
         this.status = status;
     }

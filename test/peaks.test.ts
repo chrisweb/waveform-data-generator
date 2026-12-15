@@ -181,3 +181,16 @@ await test('peaks: an hour of audio does not need memory in proportion to its le
     const grown = (after.heapUsed + after.arrayBuffers) - (before.heapUsed + before.arrayBuffers)
     assert.ok(grown < 50 * 1024 * 1024, `the memory grew by ${String(Math.round(grown / 1024 / 1024))} MB`)
 })
+
+await test('peaks: more than a hundred thousand peaks', () => {
+    const samples = Float32Array.from({ length: 130_000 }, (_, index) => (index % 100) / 100)
+    const result = computePeaks({ channelData: [samples], sampleRate: 44100 }, { peaks: 130_000 })
+    assert.equal(result.peaks.length, 130_000)
+    assert.equal(Math.max(...result.peaks.slice(0, 100)), 100)
+})
+
+await test('peaks: samples that are not numbers are an InvalidInputError, not null peaks', () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY]) {
+        assert.throws(() => computePeaks({ channelData: [f32(0.1, bad, 0.3, 0.4)], sampleRate: 4 }, { peaks: 2 }), InvalidInputError)
+    }
+})

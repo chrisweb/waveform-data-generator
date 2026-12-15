@@ -100,3 +100,31 @@ await test('builtin: only decodes wav and mp3', () => {
     assert.equal(decoder.canDecode('mp4'), false)
     assert.equal(decoder.canDecode(undefined), false)
 })
+
+function randomBytes(length: number, seed: number): Uint8Array {
+    let state = seed
+    return Uint8Array.from({ length }, () => (state = (state * 1103515245 + 12345) % 2147483648) & 255)
+}
+
+await test('builtin: random data behind an mp3 frame header is a DecodeFailedError, not invented peaks', async () => {
+    // long enough to stop early, and short enough to only be noticed at the end
+    for (const length of [2_000_000, 3000]) {
+        const bytes = randomBytes(length, length)
+        bytes.set([0xFF, 0xFB, 0x90, 0x64])
+        await assert.rejects(generatePeaks(bytes, { decoder }), (error: unknown) => {
+            assert.ok(error instanceof DecodeFailedError)
+            assert.equal(error.decoder, 'builtin')
+            return true
+        })
+    }
+})
+
+await test('builtin: an mp3 with a little damage still gets decoded', async () => {
+    const damaged = demoBytes.slice()
+    damaged.set(randomBytes(2000, 1), 1_000_000)
+    // the damaged part sounds different, but the song is still there
+    const result = await generatePeaks(damaged, { decoder })
+    assert.equal(result.peaks.length, 200)
+    // the damaged frames get skipped: about 0.2 seconds
+    assert.ok(Math.abs(result.duration - 272.9) < 1, `duration ${String(result.duration)}`)
+})

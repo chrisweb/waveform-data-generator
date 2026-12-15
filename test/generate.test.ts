@@ -1,17 +1,23 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import nodeFs, { type ReadStream } from 'node:fs'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
+import test, { mock } from 'node:test'
+import { builtinDecoder } from '../src/decoders/builtin.js'
+import { ffmpegDecoder } from '../src/decoders/ffmpeg.js'
 import {
     DecodeFailedError,
+    InvalidInputError,
     InvalidOptionError,
     NoAudioError,
     UnsupportedFormatError,
 } from '../src/errors.js'
 import { generatePeaks } from '../src/generate.js'
-import type { DecodedChunk, DecodeOptions, DecoderPlugin, EncodedAudio } from '../src/types.js'
-import { fakeDecoder, mockFetch } from './helpers.js'
+import type { DecodedChunk, DecodeOptions, DecoderPlugin, EncodedAudio, GeneratePeaksOptions } from '../src/types.js'
+import { createWav, demoTrackPath, fakeDecoder, mockFetch } from './helpers.js'
 
 // the first 12 bytes of a wav file, enough to recognize the format
 const wavBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45, 1, 2, 3, 4])
@@ -174,6 +180,10 @@ await test('generate: aborting while downloading rejects with the reason and sto
             yield steps
         })
         await assert.rejects(generatePeaks(new URL('https://example.com/endless.wav'), { decoder: reading, signal: controller.signal }), error => error === reason)
+        // the promise rejects right at the abort, the download stops a moment later
+        await new Promise((resolve) => {
+            setTimeout(resolve, 50)
+        })
         assert.ok(cancelled)
         assert.ok(pulls < 100)
     } finally {
@@ -185,4 +195,153 @@ await test('generate: separate channels give one list per channel', async () => 
     const stereo: DecodedChunk = { channelData: [Float32Array.from([0.5, 0.5]), Float32Array.from([0.25, 0.25])], sampleRate: 2 }
     const result = await generatePeaks(wavBytes, { decoder: fakeDecoder('wav', ['wav'], [stereo]), peaks: 2, channels: 'separate' })
     assert.deepEqual(result.peaks, [[100, 100], [50, 50]])
+})
+
+const demoBytes = new Uint8Array(await readFile(demoTrackPath))
+
+async function withOpenedFiles<T>(callback: (streams: ReadStream[]) => Promise<T>): Promise<T> {
+    const streams: ReadStream[] = []
+    const original = nodeFs.createReadStream
+    const createMock = mock.method(nodeFs, 'createReadStream', (...parameters: Parameters<typeof nodeFs.createReadStream>) => {
+        const stream = original(...parameters)
+        streams.push(stream)
+        return stream
+    })
+    syncBuiltinESMExports()
+    try {
+        return await callback(streams)
+    } finally {
+        createMock.mock.restore()
+        syncBuiltinESMExports()
+    }
+}
+
+await test('generate: the file gets closed, also when the decoder does not read it or fails', async () => {
+    const wavPath = join(directory, 'closed.wav')
+    await writeFile(wavPath, createWav([[3277, 6554, 9830, 13107, 16384]]))
+    const textPath = join(directory, 'closed.txt')
+    await writeFile(textPath, textBytes)
+    await withOpenedFiles(async (streams) => {
+        // ffmpeg reads the path itself
+        await generatePeaks(wavPath, { decoder: ffmpegDecoder(), peaks: 5 })
+        // no decoder for the format
+        await assert.rejects(generatePeaks(textPath, { decoder: builtinDecoder() }), UnsupportedFormatError)
+        // a decoder that fails on the first chunk
+        const failing = fakeDecoder('failing', ['wav'], async function* (input) {
+            for await (const bytes of input.bytes) {
+                throw new Error(`boom after ${String(bytes.length)} bytes`)
+            }
+            yield steps
+        })
+        await assert.rejects(generatePeaks(wavPath, { decoder: failing }), DecodeFailedError)
+        assert.equal(streams.length, 3)
+        for (const stream of streams) {
+            assert.ok(stream.destroyed, 'a file is still open')
+        }
+    })
+})
+
+await test('generate: a stream that does not get decoded gets closed', async () => {
+    let closed = false
+    const source = async function* (): AsyncGenerator<Uint8Array> {
+        try {
+            yield await Promise.resolve(textBytes)
+            yield await Promise.resolve(textBytes)
+        } finally {
+            closed = true
+        }
+    }
+    await assert.rejects(generatePeaks(source(), { decoder: fakeDecoder('wav', ['wav'], [steps]) }), UnsupportedFormatError)
+    assert.ok(closed)
+})
+
+// a stream that sends its first bytes, then nothing anymore
+async function* stalling(bytes: Uint8Array): AsyncGenerator<Uint8Array> {
+    yield await Promise.resolve(bytes)
+    await new Promise(() => undefined)
+}
+
+await test('generate: aborting stops a stream that stopped sending', async () => {
+    const cases: [string, DecoderPlugin, Uint8Array][] = [
+        ['builtin, in the first bytes', builtinDecoder(), demoBytes.slice(0, 5)],
+        ['builtin, in the middle', builtinDecoder(), demoBytes.slice(0, 200_000)],
+        ['ffmpeg, in the first bytes', ffmpegDecoder(), demoBytes.slice(0, 5)],
+        ['ffmpeg, in the middle', ffmpegDecoder(), demoBytes.slice(0, 200_000)],
+    ]
+    for (const [name, decoder, bytes] of cases) {
+        const controller = new AbortController()
+        const reason = new Error(`stopped: ${name}`)
+        setTimeout(() => {
+            controller.abort(reason)
+        }, 100)
+        await assert.rejects(generatePeaks(stalling(bytes), { decoder, signal: controller.signal }), error => error === reason)
+    }
+})
+
+await test('generate: a timeout stops decoding audio that is in memory', async () => {
+    await assert.rejects(generatePeaks(demoBytes, { decoder: builtinDecoder(), signal: AbortSignal.timeout(100) }), { name: 'TimeoutError' })
+})
+
+await test('generate: errors while reading the input are an InvalidInputError', async () => {
+    const cause = new Error('the disk is gone')
+    // eslint-disable-next-line require-yield
+    const failing = async function* (): AsyncGenerator<Uint8Array> {
+        await Promise.resolve()
+        throw cause
+    }
+    await assert.rejects(generatePeaks(failing(), { decoder: fakeDecoder('wav', ['wav'], [steps]) }), (error: unknown) => {
+        assert.ok(error instanceof InvalidInputError)
+        assert.equal(error.cause, cause)
+        return true
+    })
+    const text = async function* (): AsyncGenerator<string> {
+        yield await Promise.resolve('RIFF....WAVE')
+    }
+    await assert.rejects(generatePeaks(text() as unknown as AsyncIterable<Uint8Array>, { decoder: fakeDecoder('wav', ['wav'], [steps]) }), InvalidInputError)
+})
+
+await test('generate: a decoder whose canDecode fails is a DecodeFailedError', async () => {
+    const cause = new Error('canDecode is broken')
+    const broken: DecoderPlugin = {
+        name: 'broken',
+        canDecode: () => {
+            throw cause
+        },
+        decode: () => fakeDecoder('x', [], [steps]).decode({ bytes: stalling(textBytes) }, { format: undefined }),
+    }
+    await assert.rejects(generatePeaks(wavBytes, { decoder: broken }), (error: unknown) => {
+        assert.ok(error instanceof DecodeFailedError)
+        assert.equal(error.decoder, 'broken')
+        assert.equal(error.cause, cause)
+        return true
+    })
+})
+
+await test('generate: no options is an InvalidOptionError', async () => {
+    await assert.rejects(generatePeaks(wavBytes, undefined as unknown as GeneratePeaksOptions), (error: unknown) => {
+        assert.ok(error instanceof InvalidOptionError)
+        assert.equal(error.option, 'decoder')
+        return true
+    })
+})
+
+await test('generate: flac with an id3 tag gets decoded by ffmpeg, the builtin decoder does not invent peaks for it', async () => {
+    const flacPath = join(directory, 'sine.flac')
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'flac', flacPath])
+    const tag = new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 20, ...new Array<number>(20).fill(0)])
+    const tagged = new Uint8Array([...tag, ...await readFile(flacPath)])
+    const result = await generatePeaks(tagged, { decoder: [builtinDecoder(), ffmpegDecoder()] })
+    assert.ok(Math.abs(result.duration - 1) < 0.05, `duration ${String(result.duration)}`)
+    assert.equal(result.channelCount, 1)
+})
+
+await test('generate: random bytes behind an id3 tag are a DecodeFailedError of ffmpeg', async () => {
+    let seed = 7
+    const random = Uint8Array.from({ length: 100_000 }, () => (seed = (seed * 1103515245 + 12345) % 2147483648) & 255)
+    random.set([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0])
+    await assert.rejects(generatePeaks(random, { decoder: [builtinDecoder(), ffmpegDecoder()] }), (error: unknown) => {
+        assert.ok(error instanceof DecodeFailedError)
+        assert.equal(error.decoder, 'ffmpeg')
+        return true
+    })
 })

@@ -148,7 +148,16 @@ export function createPeaksAccumulator(options) {
             const mean = sum / peakFrames[peak];
             return options.method === 'average' ? mean : Math.sqrt(mean);
         }));
-        const loudest = Math.max(...values.map(channelValues => Math.max(...channelValues)));
+        let loudest = 0;
+        for (const channelValues of values) {
+            for (const value of channelValues) {
+                // NaN or Infinity come from samples that are no numbers
+                if (!Number.isFinite(value)) {
+                    throw new InvalidInputError('the decoded audio has samples that are not numbers (NaN or Infinity)');
+                }
+                loudest = Math.max(loudest, value);
+            }
+        }
         const peaks = values.map(channelValues => channelValues.map(value => (loudest === 0 ? 0 : Math.round(value / loudest * 100))));
         const description = { duration: frames / sampleRate, sampleRate, channelCount };
         if (options.channels === 'mix') {

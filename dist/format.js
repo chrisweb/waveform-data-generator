@@ -1,3 +1,7 @@
+// the first bytes of the format behind an ID3 tag
+const formatHeadLength = 12;
+// a tag (with its pictures) can be large, but the head stays bounded
+const maximumHeadLength = 16 * 1024 * 1024;
 function hasText(head, offset, text) {
     if (head.length < offset + text.length) {
         return false;
@@ -9,25 +13,53 @@ function hasText(head, offset, text) {
     }
     return true;
 }
-function isMp3Frame(head) {
-    const first = head[0];
-    const second = head[1];
-    if (first === undefined || second === undefined || head.length < 4) {
-        return false;
+/** The length of the ID3v2 tag at the start, 0 when there is none. */
+function id3TagLength(head) {
+    if (!hasText(head, 0, 'ID3') || head.length < 10) {
+        return 0;
     }
-    // 11 bits of frame sync, then the layer bits, which are 0 for an
-    // AAC ADTS frame (that has the same frame sync)
-    return first === 0xFF && (second & 0xE0) === 0xE0 && ((second >> 1) & 3) !== 0;
+    // the size is a syncsafe integer: 7 bits per byte
+    const size = ((head[6] & 0x7F) << 21) | ((head[7] & 0x7F) << 14) | ((head[8] & 0x7F) << 7) | (head[9] & 0x7F);
+    const footer = (head[5] & 0x10) === 0 ? 0 : 10;
+    return 10 + size + footer;
 }
 /**
- * Recognizes the format of the audio by its first bytes, never by the
- * file extension; needs at most the first 12 bytes.
+ * A valid MPEG audio frame header: the frame sync, a version that is not
+ * reserved, a layer (an AAC ADTS frame has the same sync with layer 0), and
+ * a bitrate and a sample rate that are not reserved.
+ */
+function isMp3Frame(head) {
+    if (head.length < 4) {
+        return false;
+    }
+    const [first, second, third] = head;
+    const version = (second >> 3) & 3;
+    const layer = (second >> 1) & 3;
+    const bitrate = third >> 4;
+    const sampleRate = (third >> 2) & 3;
+    return first === 0xFF && (second & 0xE0) === 0xE0 && version !== 1 && layer !== 0 && bitrate !== 15 && sampleRate !== 3;
+}
+/**
+ * The number of bytes detectFormat needs, given the first 10 bytes: 12, or
+ * more when an ID3 tag comes first (the format is behind it).
+ */
+export function headLength(start) {
+    return Math.min(id3TagLength(start) + formatHeadLength, maximumHeadLength);
+}
+/**
+ * Recognizes the format of the audio by its first bytes (behind an ID3 tag,
+ * when there is one), never by the file extension.
  */
 export function detectFormat(head) {
+    const tagLength = id3TagLength(head);
+    if (tagLength > 0) {
+        // a tag that is cut off has nothing behind it
+        return detectFormat(head.subarray(Math.min(tagLength, head.length)));
+    }
     if ((hasText(head, 0, 'RIFF') || hasText(head, 0, 'RF64')) && hasText(head, 8, 'WAVE')) {
         return 'wav';
     }
-    if (hasText(head, 0, 'ID3') || isMp3Frame(head)) {
+    if (isMp3Frame(head)) {
         return 'mp3';
     }
     if (hasText(head, 0, 'OggS')) {
