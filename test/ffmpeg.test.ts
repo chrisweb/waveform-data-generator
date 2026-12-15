@@ -5,14 +5,17 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { mock } from 'node:test'
+import { builtinDecoder } from '../src/decoders/builtin.js'
 import { ffmpegDecoder } from '../src/decoders/ffmpeg.js'
-import { DecodeFailedError, DecoderUnavailableError, InvalidInputError, InvalidOptionError, NotEnoughSamplesError } from '../src/errors.js'
+import { appendTail, formatExitCode } from '../src/decoders/ffmpeg-output.js'
+import { DecodeFailedError, DecoderUnavailableError, InvalidInputError, InvalidOptionError, NoAudioError, NotEnoughSamplesError } from '../src/errors.js'
 import { generatePeaks } from '../src/generate.js'
 import { openInput } from '../src/input.js'
 import type { DecoderPlugin } from '../src/types.js'
 import {
     assertPeaksClose,
     chunksOf,
+    createBitmap,
     createWav,
     demoTrackPath,
     mockFetch,
@@ -86,7 +89,7 @@ await test('ffmpeg: input ffmpeg can not decode is a DecodeFailedError with the 
             await assert.rejects(generatePeaks(input, { decoder }), (error: unknown) => {
                 assert.ok(error instanceof DecodeFailedError)
                 assert.equal(error.decoder, 'ffmpeg')
-                assert.match(error.message, /^ffmpeg failed \(exit code \d+\): \S/)
+                assert.match(error.message, /^ffmpeg failed \(exit code -?\d+\): \S/)
                 return true
             })
         }
@@ -233,4 +236,35 @@ await test('ffmpeg: decodes every format', () => {
     assert.equal(decoder.name, 'ffmpeg')
     assert.equal(decoder.canDecode('ogg'), true)
     assert.equal(decoder.canDecode(undefined), true)
+})
+
+await test('ffmpeg: a file without an audio stream is a NoAudioError', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const videoPath = join(directory, 'video.mkv')
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=1:size=32x32:rate=5', '-c:v', 'ffv1', videoPath])
+        for (const input of [videoPath, createBitmap()]) {
+            await assert.rejects(generatePeaks(input, { decoder }), NoAudioError)
+        }
+    })
+})
+
+await test('ffmpeg: decodes rf64, which the builtin decoder declines', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const rf64Path = join(directory, 'big.wav')
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-rf64', 'always', rf64Path])
+        const result = await generatePeaks(rf64Path, { decoder: [builtinDecoder(), decoder], peaks: 10 })
+        assert.ok(Math.abs(result.duration - 1) < 0.05, `duration ${String(result.duration)}`)
+    })
+})
+
+await test('ffmpeg: error messages keep the end of a long error output', () => {
+    assert.equal(appendTail('abc', 'def', 4), 'cdef')
+    assert.equal(appendTail('ab', 'cd', 10), 'abcd')
+    assert.equal(appendTail('', 'x'.repeat(70_000), 65536).length, 65536)
+})
+
+await test('ffmpeg: exit codes are shown as signed numbers, windows reports them unsigned', () => {
+    assert.equal(formatExitCode(3199971767), '-1094995529')
+    assert.equal(formatExitCode(1), '1')
+    assert.equal(formatExitCode(null), 'none, ffmpeg was stopped by a signal')
 })

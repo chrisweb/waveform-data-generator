@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import fsPromises, { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
+import test, { mock } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { DownloadFailedError, InvalidInputError } from '../src/errors.js'
 import { openInput, peek } from '../src/input.js'
@@ -184,5 +185,21 @@ await test('input: a failed download (the network) is a DownloadFailedError with
         })
     } finally {
         fetchMock.restore()
+    }
+})
+
+await test('input: a file that can not be read says why, not that it does not exist', async () => {
+    const statMock = mock.method(fsPromises, 'stat', () => Promise.reject(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })))
+    syncBuiltinESMExports()
+    try {
+        await assert.rejects(openInput(filePath), (error: unknown) => {
+            assert.ok(error instanceof InvalidInputError)
+            assert.match(error.message, /can not be read \(EACCES\)/)
+            assert.doesNotMatch(error.message, /does not exist/)
+            return true
+        })
+    } finally {
+        statMock.mock.restore()
+        syncBuiltinESMExports()
     }
 })

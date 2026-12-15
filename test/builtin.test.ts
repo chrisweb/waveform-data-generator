@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import test from 'node:test'
 import { MPEGDecoder } from 'mpg123-decoder'
 import { builtinDecoder } from '../src/decoders/builtin.js'
 import { DecodeFailedError, NoAudioError } from '../src/errors.js'
 import { generatePeaks } from '../src/generate.js'
-import { assertPeaksClose, chunksOf, createWav, demoTrackPath, readFixturePeaks } from './helpers.js'
+import { assertPeaksClose, chunksOf, createWav, demoTrackPath, readFixturePeaks, withTemporaryDirectory } from './helpers.js'
 import { holoarcadePeaks } from './reference/holoarcade.js'
 
 const decoder = builtinDecoder()
@@ -127,4 +129,22 @@ await test('builtin: an mp3 with a little damage still gets decoded', async () =
     assert.equal(result.peaks.length, 200)
     // the damaged frames get skipped: about 0.2 seconds
     assert.ok(Math.abs(result.duration - 272.9) < 1, `duration ${String(result.duration)}`)
+})
+
+await test('builtin: a mono mp3 has one channel, also when its header arrives in pieces', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const mp3Path = join(directory, 'mono.mp3')
+        // ffmpeg writes an ID3 tag before the first frame
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-ac', '1', '-c:a', 'libmp3lame', mp3Path])
+        const mp3 = new Uint8Array(await readFile(mp3Path))
+        const fromFile = await generatePeaks(mp3Path, { decoder, peaks: 10, channels: 'separate' })
+        assert.equal(fromFile.channelCount, 1)
+        assert.equal(fromFile.peaks.length, 1)
+        const fromBytes = await generatePeaks(chunksOf(mp3, 1), { decoder, peaks: 10, channels: 'separate' })
+        assert.deepEqual(fromBytes, fromFile)
+    })
+})
+
+await test('builtin: declines rf64, which its wav decoder can not read', () => {
+    assert.equal(decoder.canDecode('rf64'), false)
 })

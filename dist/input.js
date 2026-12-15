@@ -21,6 +21,10 @@ async function openFile(filePath, signal) {
         isFile = (await stat(path)).isFile();
     }
     catch (error) {
+        const code = error.code;
+        if (code !== 'ENOENT') {
+            throw new InvalidInputError(`the file ${path} can not be read (${String(code)})`, { cause: error });
+        }
         const hint = /^https?:\/\//.test(filePath) ? ', to download a URL pass a URL object: new URL(\'' + filePath + '\')' : '';
         throw new InvalidInputError(`the file ${path} does not exist${hint}`, { cause: error });
     }

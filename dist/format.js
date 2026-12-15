@@ -14,7 +14,7 @@ function hasText(head, offset, text) {
     return true;
 }
 /** The length of the ID3v2 tag at the start, 0 when there is none. */
-function id3TagLength(head) {
+export function id3TagLength(head) {
     if (!hasText(head, 0, 'ID3') || head.length < 10) {
         return 0;
     }
@@ -56,8 +56,11 @@ export function detectFormat(head) {
         // a tag that is cut off has nothing behind it
         return detectFormat(head.subarray(Math.min(tagLength, head.length)));
     }
-    if ((hasText(head, 0, 'RIFF') || hasText(head, 0, 'RF64')) && hasText(head, 8, 'WAVE')) {
+    if (hasText(head, 0, 'RIFF') && hasText(head, 8, 'WAVE')) {
         return 'wav';
+    }
+    if (hasText(head, 0, 'RF64') && hasText(head, 8, 'WAVE')) {
+        return 'rf64';
     }
     if (isMp3Frame(head)) {
         return 'mp3';

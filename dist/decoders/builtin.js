@@ -1,6 +1,7 @@
 import { decoder as createWavDecoder } from '@audio/decode-wav';
 import { MPEGDecoder } from 'mpg123-decoder';
 import { DecodeFailedError } from '../errors.js';
+import { id3TagLength } from '../format.js';
 function toChunk(channelData, samples, sampleRate) {
     return { channelData: channelData.map(channel => channel.subarray(0, samples)), sampleRate };
 }
@@ -31,21 +32,51 @@ function checkErrors(errors, frames, end) {
         throw new DecodeFailedError('builtin', `the mp3 data is damaged or no mp3, ${String(errors)} frames could not be decoded`);
     }
 }
+/** The channel mode is in the two highest bits of the 4th byte of a frame header, 3 is mono. */
+function isMono(modeByte) {
+    return modeByte >> 6 === 3;
+}
+function concat(first, second) {
+    const result = new Uint8Array(first.length + second.length);
+    result.set(first);
+    result.set(second, first.length);
+    return result;
+}
 async function* decodeMp3(bytes) {
     const mpeg = new MPEGDecoder();
     await mpeg.ready;
     let errors = 0;
     let frames = 0;
+    // mpg123 always decodes to two channels, a mono mp3 gets two identical
+    // ones; the header of the first frame (behind an ID3 tag, which can be
+    // large) tells whether it is mono: only its position gets tracked
+    let start = new Uint8Array(0);
+    let seen = 0;
+    let mono;
     try {
         // mpg123 accepts chunks of any size, frames split between two chunks included
         for await (const chunk of bytes) {
+            if (mono === undefined) {
+                start = concat(start, chunk.subarray(0, 10 - start.length));
+                if (start.length === 10) {
+                    const modePosition = id3TagLength(start) + 3;
+                    if (modePosition < 10) {
+                        mono = isMono(start[modePosition]);
+                    }
+                    else if (modePosition < seen + chunk.length) {
+                        mono = isMono(chunk[modePosition - seen]);
+                    }
+                }
+            }
+            seen += chunk.length;
             const decoded = mpeg.decode(chunk);
             errors += decoded.errors.length;
             // an mpeg 1 layer 3 frame has 1152 samples
             frames += decoded.samplesDecoded / 1152;
             checkErrors(errors, frames, false);
             if (decoded.samplesDecoded > 0) {
-                yield toChunk(decoded.channelData, decoded.samplesDecoded, decoded.sampleRate);
+                const channelData = mono === true ? decoded.channelData.slice(0, 1) : decoded.channelData;
+                yield toChunk(channelData, decoded.samplesDecoded, decoded.sampleRate);
             }
         }
         checkErrors(errors, frames, true);

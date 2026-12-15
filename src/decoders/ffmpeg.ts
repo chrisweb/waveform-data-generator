@@ -6,8 +6,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { DecodeFailedError, DecoderUnavailableError, InvalidOptionError, WaveformError } from '../errors.js'
+import { DecodeFailedError, DecoderUnavailableError, InvalidOptionError, NoAudioError, WaveformError } from '../errors.js'
 import type { DecodedChunk, DecoderPlugin, DecodeOptions, EncodedAudio } from '../types.js'
+import { appendTail, formatExitCode, stderrLimit } from './ffmpeg-output.js'
 import { readFloatWavStream } from './wav-stream.js'
 
 export interface FfmpegDecoderOptions {
@@ -72,7 +73,7 @@ async function* decodeWithFfmpeg(ffmpegPath: string, sampleRate: number | undefi
         let stderr = ''
         child.stderr.setEncoding('utf8')
         child.stderr.on('data', (data: string) => {
-            stderr += data
+            stderr = appendTail(stderr, data, stderrLimit)
         })
         const exit = new Promise<number | null>((resolveExit, rejectExit) => {
             child.once('error', rejectExit)
@@ -120,8 +121,12 @@ async function* decodeWithFfmpeg(ffmpegPath: string, sampleRate: number | undefi
             if (inputError !== undefined) {
                 throw new DecodeFailedError('ffmpeg', 'reading the input failed', { cause: inputError })
             }
+            // no audio stream to decode (an image, a video without sound)
+            if (code !== 0 && /does not contain any stream|matches no streams/.test(stderr)) {
+                throw new NoAudioError(`the input has no audio stream: ${stderr.trim()}`)
+            }
             if (code !== 0) {
-                throw new DecodeFailedError('ffmpeg', `ffmpeg failed (exit code ${String(code)}): ${stderr.trim()}`)
+                throw new DecodeFailedError('ffmpeg', `ffmpeg failed (exit code ${formatExitCode(code)}): ${stderr.trim()}`)
             }
         }
 
@@ -161,3 +166,4 @@ export function ffmpegDecoder(options: FfmpegDecoderOptions = {}): DecoderPlugin
         decode: (input, decodeOptions) => decodeWithFfmpeg(ffmpegPath, sampleRate, input, decodeOptions),
     }
 }
+

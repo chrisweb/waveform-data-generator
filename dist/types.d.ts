@@ -4,8 +4,8 @@
  * any async iterable, which includes Node.js streams).
  */
 export type AudioInput = string | URL | Uint8Array | ArrayBuffer | Blob | ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>;
-/** The audio formats recognized by their first bytes. */
-export type AudioFormat = 'wav' | 'mp3' | 'ogg' | 'flac' | 'mp4' | 'webm';
+/** The audio formats recognized by their first bytes; rf64 is a wav larger than 4 GB. */
+export type AudioFormat = 'wav' | 'rf64' | 'mp3' | 'ogg' | 'flac' | 'mp4' | 'webm';
 /**
  * How the loudness of a peak gets measured: `average` is the mean of the
  * absolute sample values (version 1), `rms` the root mean square.
