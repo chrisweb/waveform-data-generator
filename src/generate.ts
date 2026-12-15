@@ -16,7 +16,7 @@ import type {
 // enough bytes to recognize every format detectFormat knows
 const headLength = 12
 
-function isDecoderPlugin(value: unknown): value is DecoderPlugin {
+export function isDecoderPlugin(value: unknown): value is DecoderPlugin {
     const candidate = value as Partial<DecoderPlugin> | null | undefined
     return typeof candidate?.name === 'string' && typeof candidate.canDecode === 'function' && typeof candidate.decode === 'function'
 }
@@ -63,7 +63,8 @@ async function decode(encoded: EncodedAudio, decoders: readonly DecoderPlugin[],
  * first of the decoder plugins) that can decode its format.
  */
 export function generatePeaks(input: AudioInput, options: GeneratePeaksOptions & { channels: 'separate' }): Promise<SeparatePeaksResult>
-export function generatePeaks(input: AudioInput, options: GeneratePeaksOptions): Promise<MixedPeaksResult>
+export function generatePeaks(input: AudioInput, options: GeneratePeaksOptions & { channels?: 'mix' }): Promise<MixedPeaksResult>
+export function generatePeaks(input: AudioInput, options: GeneratePeaksOptions): Promise<PeaksResult>
 export async function generatePeaks(input: AudioInput, options: GeneratePeaksOptions): Promise<PeaksResult> {
     // invalid options get reported before anything gets read
     resolvePeaksOptions(options)

@@ -182,7 +182,8 @@ export function createPeaksAccumulator(options: ResolvedPeaksOptions): PeaksAccu
  * Computes the peaks of audio that is already decoded, synchronously.
  */
 export function computePeaks(audio: DecodedAudio, options: PeaksOptions & { channels: 'separate' }): SeparatePeaksResult
-export function computePeaks(audio: DecodedAudio, options?: PeaksOptions): MixedPeaksResult
+export function computePeaks(audio: DecodedAudio, options?: PeaksOptions & { channels?: 'mix' }): MixedPeaksResult
+export function computePeaks(audio: DecodedAudio, options?: PeaksOptions): PeaksResult
 export function computePeaks(audio: DecodedAudio, options?: PeaksOptions): PeaksResult {
     const accumulator = createPeaksAccumulator(resolvePeaksOptions(options))
     accumulator.add(audio)

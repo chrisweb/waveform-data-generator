@@ -12,5 +12,8 @@ export declare function createPeaksAccumulator(options: ResolvedPeaksOptions): P
 export declare function computePeaks(audio: DecodedAudio, options: PeaksOptions & {
     channels: 'separate';
 }): SeparatePeaksResult;
-export declare function computePeaks(audio: DecodedAudio, options?: PeaksOptions): MixedPeaksResult;
+export declare function computePeaks(audio: DecodedAudio, options?: PeaksOptions & {
+    channels?: 'mix';
+}): MixedPeaksResult;
+export declare function computePeaks(audio: DecodedAudio, options?: PeaksOptions): PeaksResult;
 //# sourceMappingURL=peaks.d.ts.map

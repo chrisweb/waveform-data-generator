@@ -5,7 +5,7 @@ import { resolvePeaksOptions } from './options.js';
 import { createPeaksAccumulator } from './peaks.js';
 // enough bytes to recognize every format detectFormat knows
 const headLength = 12;
-function isDecoderPlugin(value) {
+export function isDecoderPlugin(value) {
     const candidate = value;
     return typeof candidate?.name === 'string' && typeof candidate.canDecode === 'function' && typeof candidate.decode === 'function';
 }

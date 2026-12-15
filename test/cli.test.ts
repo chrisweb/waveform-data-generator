@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict'
+import { execFile, execFileSync } from 'node:child_process'
+import { readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { runCli } from '../src/cli/run.js'
+import { assertPeaksClose, chunksOf, createWav, demoTrackPath, mockFetch, readFixturePeaks, withTemporaryDirectory } from './helpers.js'
+
+const rootDirectory = fileURLToPath(new URL('../../', import.meta.url))
+const demoBytes = new Uint8Array(await readFile(demoTrackPath))
+const v1Peaks = await readFixturePeaks('demo-mono-44100.json')
+
+interface CliResult {
+    code: number
+    stdout: string
+    stderr: string
+}
+
+async function cli(argv: string[], stdin: AsyncIterable<Uint8Array> = chunksOf(new Uint8Array(0), 1)): Promise<CliResult> {
+    let stdout = ''
+    let stderr = ''
+    const io = {
+        stdout: { write: (text: string) => (stdout += text) },
+        stderr: { write: (text: string) => (stderr += text) },
+        stdin,
+    }
+    const code = await runCli(argv, io, '2.0.0-test')
+    return { code, stdout, stderr }
+}
+
+await test('cli: prints the peaks of a file as json', async () => {
+    const { code, stdout, stderr } = await cli([demoTrackPath])
+    assert.equal(stderr, '')
+    assert.equal(code, 0)
+    const output = JSON.parse(stdout) as { peaks: number[], duration: number, sampleRate: number, channelCount: number }
+    assertPeaksClose(output.peaks, v1Peaks)
+    assert.ok(Math.abs(output.duration - 272.95) < 0.05, `duration ${String(output.duration)}`)
+    assert.equal(output.sampleRate, 44100)
+    assert.equal(output.channelCount, 2)
+    assert.ok(stdout.endsWith('}\n'))
+})
+
+await test('cli: prints the peaks as comma separated text', async () => {
+    const { code, stdout } = await cli([demoTrackPath, '--format', 'text'])
+    assert.equal(code, 0)
+    assert.match(stdout, /^\d+(,\d+){199}\n$/)
+})
+
+await test('cli: prints one line per channel with separate channels', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const wavPath = join(directory, 'stereo.wav')
+        await writeFile(wavPath, createWav([[16384, 16384], [8192, 8192]]))
+        const { code, stdout } = await cli([wavPath, '--channels', 'separate', '--format', 'text', '--peaks', '2', '--method', 'rms'])
+        assert.equal(code, 0)
+        assert.equal(stdout, '100,100\n50,50\n')
+    })
+})
+
+await test('cli: prints the help and the version', async () => {
+    const help = await cli(['--help'])
+    assert.equal(help.code, 0)
+    assert.match(help.stdout, /--peaks/)
+    assert.match(help.stdout, /--decoder/)
+    const version = await cli(['--version'])
+    assert.equal(version.code, 0)
+    assert.equal(version.stdout, '2.0.0-test\n')
+})
+
+await test('cli: invalid usage exits with 2 and explains it', async () => {
+    const cases = [
+        [],
+        [demoTrackPath, demoTrackPath],
+        [demoTrackPath, '--peaks', '0'],
+        [demoTrackPath, '--peaks', 'many'],
+        [demoTrackPath, '--method', 'max'],
+        [demoTrackPath, '--unknown'],
+        [demoTrackPath, '--format', 'xml'],
+        [demoTrackPath, '--decoder', 'other'],
+        [demoTrackPath, '--decoder', 'builtin', '--sample-rate', '8000'],
+        [demoTrackPath, '--sample-rate', '0'],
+        [demoTrackPath, '--plugin', './test/fixtures/missing-plugin'],
+        [demoTrackPath, '--plugin', './test/fixtures/not-a-plugin'],
+    ]
+    for (const argv of cases) {
+        const { code, stdout, stderr } = await cli(argv)
+        assert.equal(code, 2, argv.join(' '))
+        assert.equal(stdout, '')
+        assert.match(stderr, /usage: waveform-data-generator/, argv.join(' '))
+    }
+})
+
+await test('cli: errors exit with 1 and their code', async () => {
+    const { code, stdout, stderr } = await cli([join(rootDirectory, 'missing.mp3')])
+    assert.equal(code, 1)
+    assert.equal(stdout, '')
+    assert.match(stderr, /^ERR_INVALID_INPUT: /)
+})
+
+await test('cli: the builtin decoder recognizes the format by the content, not the extension', async () => {
+    const { code, stdout } = await cli([demoTrackPath, '--decoder', 'builtin'])
+    assert.equal(code, 0)
+    assertPeaksClose((JSON.parse(stdout) as { peaks: number[] }).peaks, v1Peaks)
+})
+
+await test('cli: the builtin decoder does not decode flac, auto falls back to ffmpeg', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const flacPath = join(directory, 'sine.flac')
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'flac', flacPath])
+        const builtin = await cli([flacPath, '--decoder', 'builtin'])
+        assert.equal(builtin.code, 1)
+        assert.match(builtin.stderr, /^ERR_UNSUPPORTED_FORMAT: /)
+        const auto = await cli([flacPath, '--decoder', 'auto', '--peaks', '10'])
+        assert.equal(auto.code, 0)
+        assert.equal((JSON.parse(auto.stdout) as { peaks: number[] }).peaks.length, 10)
+    })
+})
+
+await test('cli: reads the audio from stdin with -', async () => {
+    const { code, stdout } = await cli(['-', '--peaks', '10'], chunksOf(demoBytes, 65536))
+    assert.equal(code, 0)
+    assert.equal((JSON.parse(stdout) as { peaks: number[] }).peaks.length, 10)
+})
+
+await test('cli: downloads a URL', async () => {
+    const fetchMock = mockFetch(() => new Response(demoBytes))
+    try {
+        const { code, stdout } = await cli(['https://example.com/song.mp3', '--peaks', '10', '--decoder', 'builtin'])
+        assert.equal(code, 0)
+        assert.equal((JSON.parse(stdout) as { peaks: number[] }).peaks.length, 10)
+        assert.deepEqual(fetchMock.requests, ['https://example.com/song.mp3'])
+    } finally {
+        fetchMock.restore()
+    }
+})
+
+await test('cli: uses the decoder of a plugin, before the other decoders', async () => {
+    const { code, stdout } = await cli([demoTrackPath, '--plugin', './test/fixtures/plugin', '--peaks', '5'])
+    assert.equal(code, 0)
+    assert.deepEqual((JSON.parse(stdout) as { peaks: number[] }).peaks, [20, 40, 60, 80, 100])
+})
+
+await test('cli: an error of a plugin exits with 1', async () => {
+    const { code, stderr } = await cli([demoTrackPath, '--plugin', './test/fixtures/broken-plugin'])
+    assert.equal(code, 1)
+    assert.match(stderr, /the broken plugin failed/)
+})
+
+await test('cli: the 7 parameters of version 1 still work, with a deprecation warning', async () => {
+    const { code, stdout, stderr } = await cli([dirname(demoTrackPath), '868276', 'ogg', '200', 'local', 'json', 'false'])
+    assert.equal(code, 0)
+    assertPeaksClose((JSON.parse(stdout) as { peaks: number[] }).peaks, v1Peaks)
+    assert.match(stderr, /the 7 positional parameters of v1 are deprecated/)
+})
+
+await test('cli: the text output and the sample rate of version 1', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        await writeFile(join(directory, 'constant.wav'), createWav([new Array<number>(1000).fill(10000)]))
+        const text = await cli([directory, 'constant', 'wav', '10', 'local', 'text', 'true'])
+        assert.equal(text.code, 0)
+        assert.equal(text.stdout, '100,100,100,100,100,100,100,100,100,100\n')
+        // at 11025 Hz only about 250 of the 1000 samples are left
+        const resampled = await cli([directory, 'constant', 'wav', '300', 'local', 'json', 'sr=11025'])
+        assert.equal(resampled.code, 1)
+        assert.match(resampled.stderr, /ERR_NOT_ENOUGH_SAMPLES: /)
+    })
+})
+
+await test('cli: the providers of version 1 are gone', async () => {
+    const { code, stderr } = await cli(['./downloads', '868276', 'ogg', '200', 'jamendo', 'json', 'false'])
+    assert.equal(code, 2)
+    assert.match(stderr, /providers were removed in v2/)
+})
+
+await test('cli: the bin prints the version of the package', async () => {
+    const { version } = JSON.parse(await readFile(join(rootDirectory, 'package.json'), 'utf8')) as { version: string }
+    const { stdout } = await promisify(execFile)(process.execPath, [join(rootDirectory, '.test-build/src/cli/main.js'), '--version'])
+    assert.equal(stdout, `${version}\n`)
+})

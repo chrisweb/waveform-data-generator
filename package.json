@@ -3,6 +3,9 @@
     "version": "1.0.1",
     "description": "nodejs (ffmpeg) waveform data (peaks) generator",
     "main": "server.js",
+    "exports": {
+        "./package.json": "./package.json"
+    },
     "files": [
         "cli.js",
         "server.js",
