@@ -51,7 +51,10 @@ jobs:
       # the build is part of the repository, it has to match the sources
       - name: Verify that dist is up to date
         if: runner.os == 'Linux'
-        run: git diff --exit-code -- dist
+        # git status also lists new files of the build that are not committed
+        run: |
+          git status --porcelain -- dist
+          test -z "$(git status --porcelain -- dist)"
       # node.js runs the typescript of the example directly since 22.18
       - name: Test the example server
         if: matrix.node != 20

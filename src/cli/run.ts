@@ -26,7 +26,8 @@ loudest peak. Runs server-side only (Node.js).
   --channels <mode>       mix (default) or separate: one list per channel
   --decoder <name>        ffmpeg (default), builtin (wav and mp3, no ffmpeg
                           needed) or auto (builtin for wav and mp3, ffmpeg
-                          for the other formats)
+                          for the other formats and for every format with
+                          --sample-rate)
   --sample-rate <hz>      resample first (ffmpeg only)
   --format <name>         json (default) or text: the peaks, comma separated
   --plugin <package>      a decoder plugin, tried before the other decoders
