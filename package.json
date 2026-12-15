@@ -1,18 +1,38 @@
 {
     "name": "waveform-data-generator",
     "version": "1.0.1",
-    "description": "nodejs (ffmpeg) waveform data (peaks) generator",
-    "main": "server.js",
+    "description": "Computes the peaks of audio files for waveforms, server-side, with ffmpeg or with in-process decoders",
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
     "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "default": "./dist/index.js"
+        },
+        "./ffmpeg": {
+            "types": "./dist/decoders/ffmpeg.d.ts",
+            "default": "./dist/decoders/ffmpeg.js"
+        },
+        "./builtin": {
+            "types": "./dist/decoders/builtin.d.ts",
+            "default": "./dist/decoders/builtin.js"
+        },
         "./package.json": "./package.json"
     },
+    "bin": {
+        "waveform-data-generator": "./dist/cli/main.js"
+    },
     "files": [
-        "cli.js",
-        "server.js",
-        "server"
+        "dist"
     ],
+    "sideEffects": false,
+    "engines": {
+        "node": ">=20"
+    },
     "scripts": {
         "build": "tsc -p tsconfig.build.json",
+        "prepack": "npm run build",
         "typecheck": "tsc --noEmit",
         "lint": "eslint . --max-warnings 0",
         "lint-fix": "eslint . --fix",
@@ -23,16 +43,19 @@
     },
     "repository": {
         "type": "git",
-        "url": "git+ssh://git@github.com/chrisweb/waveform-data-generator.git"
+        "url": "git+https://github.com/chrisweb/waveform-data-generator.git"
     },
     "keywords": [
         "waveform",
-        "nodejs",
-        "javascript",
-        "data",
-        "generator",
         "peaks",
-        "ffmpeg"
+        "audio",
+        "visualization",
+        "ffmpeg",
+        "mp3",
+        "wav",
+        "nodejs",
+        "typescript",
+        "cli"
     ],
     "author": "Chris Weber <chris963@gmail.com> (chrisweb)",
     "license": "MIT",
@@ -40,7 +63,6 @@
         "url": "https://github.com/chrisweb/waveform-data-generator/issues"
     },
     "homepage": "https://github.com/chrisweb/waveform-data-generator",
-    "type": "module",
     "devDependencies": {
         "@eslint/js": "10.0.1",
         "@stylistic/eslint-plugin": "6.1.0",

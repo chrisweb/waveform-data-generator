@@ -3,3 +3,6 @@
 
 # JS files must always use LF for tools to work
 *.js eol=lf
+
+# the build is committed, it must be the same on every system
+dist/** text eol=lf
