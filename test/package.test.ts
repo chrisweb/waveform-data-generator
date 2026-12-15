@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { exec, execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { join, posix } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -29,6 +29,12 @@ await test('package: contains only the build, its sources, the readme, the licen
             assert.ok(files.includes(packed), `${map} points to ${packed}, which is not in the package`)
         }
     }
+})
+
+// the build creates dist anew, git keeps the mode of the bin (CI checks dist on linux)
+await test('package: the bin of the build is executable', { skip: process.platform === 'win32' ? 'windows has no executable bit' : false }, async () => {
+    const { mode } = await stat(join(rootDirectory, 'dist/cli/main.js'))
+    assert.equal(mode & 0o111, 0o111)
 })
 
 await test('package: exports the library, the ffmpeg decoder and the builtin decoder', async () => {
