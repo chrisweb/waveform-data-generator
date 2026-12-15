@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main, beta]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Node.js ${{ matrix.node }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        node: [20, 22, 24, 26]
+        include:
+          - os: windows-latest
+            node: 26
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      # the generator runs ffmpeg and ffprobe, the tests decode real audio
+      # a static build from github, the ubuntu package mirrors were sometimes
+      # so slow that installing the ffmpeg package took up to half an hour
+      - name: Install ffmpeg (linux)
+        if: runner.os == 'Linux'
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/ffmpeg.tar.xz" https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-lgpl-8.1.tar.xz
+          mkdir "$RUNNER_TEMP/ffmpeg"
+          tar --extract --xz --file "$RUNNER_TEMP/ffmpeg.tar.xz" --directory "$RUNNER_TEMP/ffmpeg" --strip-components 1
+          "$RUNNER_TEMP/ffmpeg/bin/ffmpeg" -version | head -n 1
+          echo "$RUNNER_TEMP/ffmpeg/bin" >> "$GITHUB_PATH"
+      - name: Install ffmpeg (windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test

@@ -7,3 +7,8 @@ logs
 
 # rollup-plugin-typescript2
 .rpt2_cache
+# test coverage
+coverage
+
+# plans and design documents, they stay local
+plans/

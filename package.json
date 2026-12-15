@@ -3,8 +3,18 @@
     "version": "1.0.1",
     "description": "nodejs (ffmpeg) waveform data (peaks) generator",
     "main": "server.js",
+    "files": [
+        "cli.js",
+        "server.js",
+        "server"
+    ],
     "scripts": {
-        "start": "node server.js"
+        "start": "node server.js",
+        "lint": "eslint . --max-warnings 0",
+        "lint-fix": "eslint . --fix",
+        "test": "npm run test-coverage",
+        "test-api": "node test/index.js",
+        "test-coverage": "c8 --100 --reporter lcov --reporter text npm run test-api"
     },
     "repository": {
         "type": "git",
@@ -26,7 +36,13 @@
     },
     "homepage": "https://github.com/chrisweb/waveform-data-generator",
     "dependencies": {
-        "marked": "14.1.1"
+        "marked": "18.4.1"
     },
-    "type": "module"
+    "type": "module",
+    "devDependencies": {
+        "@eslint/js": "10.0.1",
+        "@stylistic/eslint-plugin": "6.1.0",
+        "c8": "12.0.0",
+        "eslint": "10.17.0"
+    }
 }

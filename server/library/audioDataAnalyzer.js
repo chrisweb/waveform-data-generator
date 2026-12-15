@@ -1,27 +1,71 @@
 import { spawn as childProcessSpawn } from 'child_process'
-//import util from 'util'
 
 /**
- * 
+ *
  * audio data analyzer
  *
  * credits: inspired by https://github.com/jhurliman/node-pcm
  *
  */
 
+/**
+ *
+ * runs a command (ffmpeg or ffprobe), passes every chunk of its output to
+ * onData and calls the callback once the process is done
+ *
+ * @param {string} command
+ * @param {Array} commandArguments
+ * @param {function} onData
+ * @param {function} callback
+ * @returns {undefined}
+ */
+const runCommand = function runCommandFunction(command, commandArguments, onData, callback) {
+
+    const commandSpawn = childProcessSpawn(command, commandArguments)
+
+    let stderrOutput = ''
+    let finished = false
+
+    const finish = function finishFunction(error) {
+
+        // a command that can not be started emits an error and then
+        // closes, only the first of the two gets reported
+        if (!finished) {
+            finished = true
+            callback(error)
+        }
+
+    }
+
+    commandSpawn.stdout.on('data', onData)
+
+    commandSpawn.stderr.setEncoding('utf8')
+
+    commandSpawn.stderr.on('data', function (data) {
+        stderrOutput += data
+    })
+
+    commandSpawn.on('error', function (error) {
+        finish('Unable to start ' + command + ' (' + error.code + '), check it is installed and in the path')
+    })
+
+    // unlike exit, close only gets emitted after stdout and stderr
+    // got read completely
+    commandSpawn.on('close', function (code) {
+
+        if (code === 0) {
+            finish(null)
+        } else {
+            finish(command + ' failed (exit code ' + code + '): ' + stderrOutput.trim())
+        }
+
+    })
+
+}
+
 class AudioDataAnalyzer {
 
     constructor() {
-
-        this.stdoutFfprobeOuputString = ''
-        this.stderrFfprobeOuputString = ''
-
-        this.stderrFfmpgegOuputString = ''
-
-        this.samples = []
-        this.peaksInPercent = []
-
-        this.trackData = {}
 
         this.detectFormat = false
 
@@ -50,21 +94,12 @@ class AudioDataAnalyzer {
      *
      * set detect format option
      *
-     * @param {type} detectFormat
+     * @param {boolean|number} detectFormat true to use ffprobe, a number to
+     * use it as sample rate, false to use the default sample rate
      * @returns {undefined}
      */
     setDetectFormat(detectFormat) {
         this.detectFormat = detectFormat
-    }
-
-    /**
-     *
-     * get detect format option
-     *
-     * @returns {undefined}
-     */
-    getDetectFormat() {
-        return this.detectFormat
     }
 
     /**
@@ -77,110 +112,63 @@ class AudioDataAnalyzer {
      */
     getFormat(trackPath, callback) {
 
-        if (this.detectFormat === true) {
-
-            const that = this
-
-            // ffprobe file data
-            const ffprobeSpawn = childProcessSpawn(
-                'ffprobe',
-                [
-                    trackPath,
-                    '-v',
-                    'quiet',
-                    '-show_streams',
-                    '-show_format',
-                    '-print_format',
-                    'json'
-                ]
-            )
-
-            ffprobeSpawn.stdout.setEncoding('utf8')
-            ffprobeSpawn.stderr.setEncoding('utf8')
-
-            // ffprobe recieves data on stdout
-            ffprobeSpawn.stdout.on('data', function (data) {
-
-                that.stdoutFfprobeOuputString += data
-
-            })
-
-            ffprobeSpawn.stdout.on('end', function (data) {
-
-                if (that.stdoutFfprobeOuputString !== '') {
-
-                    // parse the ffprobe json string response
-                    const stdoutOuput = JSON.parse(that.stdoutFfprobeOuputString)
-
-                    if (Object.keys(stdoutOuput).length > 0) {
-
-                        // create a trackdata object with the informations we need
-                        that.trackData.duration = stdoutOuput['format']['duration']
-                        that.trackData.size = stdoutOuput['format']['size']
-                        that.trackData.bitRate = stdoutOuput['format']['bit_rate']
-                        that.trackData.sampleRate = stdoutOuput['streams'][0]['sample_rate']
-                        that.trackData.channels = stdoutOuput['streams'][0]['channels']
-
-                    }
-
-                }
-
-            })
-
-            ffprobeSpawn.stderr.on('data', function (data) {
-                that.stderrFfprobeOuputString += data
-            })
-
-            ffprobeSpawn.stderr.on('end', function () {
-                //console.log('ffprobeSpawn stderr end')
-            })
-
-            ffprobeSpawn.on('exit', function (code) {
-
-                // if the code is an error code
-                if (code > 0) {
-
-                    if (that.stderrFfprobeOuputString === '') {
-                        that.stderrFfprobeOuputString = 'unknown ffprobe error'
-                    }
-
-                    callback(that.stderrFfprobeOuputString)
-
-                } else {
-
-                    // if the trackdata object isnt empty
-                    if (Object.keys(that.trackData).length > 0) {
-                        callback(null, that.trackData)
-                    } else {
-                        callback('ffprobe did not output any data')
-                    }
-
-                }
-            })
-
-            ffprobeSpawn.on('close', function () {
-                //console.log('ffprobeSpawn close')
-            })
-
-            ffprobeSpawn.on('error', function (error) {
-
-                if (error.code === 'ENOENT') {
-                    callback('Unable to locate ffprobe, check it is installed and in the path')
-                } else {
-                    callback(error.syscall + ' ' + error.errno)
-                }
-
-            })
-
-        } else {
-            callback(null, this.trackData)
+        if (this.detectFormat !== true) {
+            callback(null, {})
+            return
         }
+
+        const stdoutChunks = []
+
+        runCommand(
+            'ffprobe',
+            [
+                trackPath,
+                '-v',
+                'error',
+                '-select_streams',
+                'a:0',
+                '-show_streams',
+                '-show_format',
+                '-print_format',
+                'json'
+            ],
+            function (chunk) {
+                stdoutChunks.push(chunk)
+            },
+            function (error) {
+
+                if (error) {
+                    callback(error)
+                    return
+                }
+
+                const ffprobeOutput = JSON.parse(Buffer.concat(stdoutChunks).toString())
+
+                // only the first audio stream got selected
+                const audioStream = ffprobeOutput.streams[0]
+
+                if (audioStream === undefined) {
+                    callback('the file has no audio stream')
+                    return
+                }
+
+                // create a trackdata object with the informations we need
+                callback(null, {
+                    duration: ffprobeOutput.format.duration,
+                    size: ffprobeOutput.format.size,
+                    bitRate: ffprobeOutput.format.bit_rate,
+                    sampleRate: audioStream.sample_rate,
+                    channels: audioStream.channels
+                })
+
+            }
+        )
 
     }
 
     /**
      *
-     * get pcm data of a track
+     * get the peaks of a track, in percent of the loudest peak
      *
      * @param {type} trackPath
      * @param {type} peaksAmountRaw
@@ -190,212 +178,120 @@ class AudioDataAnalyzer {
     getPeaks(trackPath, peaksAmountRaw, callback) {
 
         const that = this
+        const peaksAmount = parseInt(peaksAmountRaw)
 
-        this.printMemory({ 'file': 'audioDataAnalyzer', 'line': '242' })
+        this.printMemory({ file: 'audioDataAnalyzer', step: 'start' })
 
         this.getFormat(trackPath, function (error, trackData) {
 
-            let peaksAmount
-
-            if (!error) {
-
-                if (peaksAmountRaw !== undefined) {
-                    peaksAmount = parseInt(peaksAmountRaw)
-                } else {
-                    callback('peaksAmount is undefined')
-                }
-
-                that.printMemory({ 'file': 'audioDataAnalyzer', 'line': '258' })
-
-                if (Object.keys(trackData).length === 0 && trackData.constructor === Object) {
-
-                    if (typeof that.detectFormat === 'number') {
-                        trackData.sampleRate = that.detectFormat
-                    } else {
-                        trackData.sampleRate = 44100
-                    }
-
-                    trackData.channels = 1
-
-                }
-
-                // get audio pcm as 16bit little endians
-                const ffmpegSpawn = childProcessSpawn(
-                    'ffmpeg',
-                    [
-                        '-i',
-                        trackPath,
-                        '-f',
-                        's16le',
-                        '-ac',
-                        trackData.channels,
-                        '-acodec',
-                        'pcm_s16le',
-                        '-ar',
-                        trackData.sampleRate,
-                        '-y',
-                        'pipe:1' // pipe to stdout
-                    ]
-                )
-
-                //ffmpegSpawn.stdout.setEncoding('utf8')
-
-                ffmpegSpawn.stderr.setEncoding('utf8')
-
-                ffmpegSpawn.stdout.on('data', function (buffer) {
-                    // each buffer contains a certain amount of bytes (8bit)
-                    // https://trac.ffmpeg.org/wiki/audio%20types
-
-                    // and we convert them to signed 16-bit little endians
-                    // http://nodejs.org/api/buffer.html#buffer_buf_readint16le_offset_noassert
-                    that.printMemory({ 'file': 'audioDataAnalyzer', 'line': '299' })
-
-                    let i
-                    const dataLen = buffer.length
-
-                    // each buffer data contains 8bit but we read 16bit so i += 2
-                    for (i = 0; i < dataLen; i += 2) {
-
-                        const positiveSample = Math.abs(buffer.readInt16LE(i, false))
-
-                        that.samples.push(positiveSample)
-
-                    }
-
-                    that.printMemory({ 'file': 'audioDataAnalyzer', 'line': '313' })
-
-                })
-
-                ffmpegSpawn.stdout.on('end', function (data) {
-
-                    const samplesLength = that.samples.length
-
-                    // check if we got enough samples to put at least one sample
-                    // into each peak
-                    if (samplesLength > peaksAmount) {
-
-                        // calculate how much samples we have to put into one peak
-                        const samplesCountPerPeak = Math.floor(samplesLength / peaksAmount)
-                        const peaks = []
-
-                        let i
-                        let start = 0
-                        let end = start + samplesCountPerPeak
-                        let highestPeak = 0
-
-                        that.printMemory({ 'file': 'audioDataAnalyzer', 'line': '336' })
-
-                        // build as much peaks as got requested
-                        for (i = 0; i < peaksAmount; i++) {
-
-                            // get a series of samples collection
-                            const peaksGroup = that.samples.slice(start, end)
-                            let x
-                            let samplesSum = 0
-                            const peaksGroupLength = peaksGroup.length
-
-                            // merge the samples into a single peak
-                            for (x = 0; x < peaksGroupLength; x++) {
-
-                                samplesSum += peaksGroup[x]
-
-                            }
-
-                            peaks.push(samplesSum)
-
-                            // find the highest peak
-                            if (samplesSum > highestPeak) {
-                                highestPeak = samplesSum
-                            }
-
-                            start += samplesCountPerPeak
-                            end += samplesCountPerPeak
-
-                        }
-
-                        that.printMemory({ 'file': 'audioDataAnalyzer', 'line': '368' })
-
-                        let y
-                        const peaksLength = peaks.length
-
-                        // convert the peaks into percantage values
-                        for (y = 0; y < peaksLength; y++) {
-                            const peakInPercent = Math.round((peaks[y] / highestPeak) * 100)
-                            that.peaksInPercent.push(peakInPercent)
-                        }
-
-                        that.printMemory({ 'file': 'audioDataAnalyzer', 'line': '382' })
-
-                    }
-
-                })
-
-                ffmpegSpawn.stderr.on('data', function (data) {
-                    that.stderrFfprobeOuputString += data
-                })
-
-                ffmpegSpawn.stderr.on('end', function () {
-                    //console.log('ffmpegSpawn stderr end')
-                })
-
-                ffmpegSpawn.on('exit', function (code) {
-
-                    // under heavy load it seems that sometimes ffmpegSpawn.on('exit') gets called 
-                    // before ffmpegSpawn.stdout.on('end') got called
-                    // so we now wait 200ms before trying to read the peaks
-                    setTimeout(function () {
-
-                        if (code > 0) {
-
-                            if (that.stderrFfmpegOuputString === '') {
-                                that.stderrFfmpegOuputString = 'unknown ffmpeg error'
-                            }
-
-                            callback(that.stderrFfmpegOuputString)
-
-                        } else {
-
-                            const peaksInPercentLength = that.peaksInPercent.length
-
-                            if (peaksInPercentLength > 0) {
-                                callback(null, that.peaksInPercent)
-                            } else {
-
-                                const samplesLength = that.samples.length
-
-                                if (samplesLength === 0) {
-                                    callback('no output recieved')
-                                } else if (samplesLength < peaksAmount) {
-                                    callback('not enough peaks in this song for a full wave')
-                                }
-
-                            }
-
-                        }
-
-                    }, 200)
-
-                })
-
-                ffmpegSpawn.on('close', function () {
-                    //console.log('ffmpegSpawn close')
-                })
-
-                ffmpegSpawn.on('error', function (error) {
-
-                    if (error.code === 'ENOENT') {
-                        callback('Unable to locate ffmpeg, check it is installed and in the path')
-                    } else {
-                        callback(error.syscall + ' ' + error.errno)
-                    }
-
-                })
-
-            } else {
-
+            if (error) {
                 callback(error)
+                return
+            }
+
+            if (Object.keys(trackData).length === 0) {
+
+                if (typeof that.detectFormat === 'number') {
+                    trackData.sampleRate = that.detectFormat
+                } else {
+                    trackData.sampleRate = 44100
+                }
+
+                trackData.channels = 1
 
             }
+
+            const pcmChunks = []
+
+            // get audio pcm as 16bit little endians
+            runCommand(
+                'ffmpeg',
+                [
+                    '-v',
+                    'error',
+                    '-i',
+                    trackPath,
+                    '-f',
+                    's16le',
+                    '-ac',
+                    trackData.channels,
+                    '-acodec',
+                    'pcm_s16le',
+                    '-ar',
+                    trackData.sampleRate,
+                    '-y',
+                    'pipe:1' // pipe to stdout
+                ],
+                function (chunk) {
+                    pcmChunks.push(chunk)
+                },
+                function (error) {
+
+                    if (error) {
+                        callback(error)
+                        return
+                    }
+
+                    that.printMemory({ file: 'audioDataAnalyzer', step: 'decoded' })
+
+                    // the raw pcm data is kept as one buffer, an array with
+                    // a javascript number for each sample needs a lot more memory
+                    const pcm = Buffer.concat(pcmChunks)
+
+                    // each sample is a signed 16 bit integer, so 2 bytes
+                    const samplesLength = Math.floor(pcm.length / 2)
+
+                    if (samplesLength === 0) {
+                        callback('no output recieved')
+                        return
+                    }
+
+                    // check if we got enough samples to put at least one
+                    // sample into each peak
+                    if (samplesLength < peaksAmount) {
+                        callback('not enough peaks in this song for a full wave')
+                        return
+                    }
+
+                    // calculate how much samples we have to put into one peak
+                    const samplesCountPerPeak = Math.floor(samplesLength / peaksAmount)
+                    const peaks = []
+
+                    let highestPeak = 0
+
+                    // build as much peaks as got requested
+                    for (let i = 0; i < peaksAmount; i++) {
+
+                        const start = i * samplesCountPerPeak
+                        let samplesSum = 0
+
+                        // merge the samples into a single peak, a negative
+                        // sample is as loud as a positive one
+                        for (let x = start; x < start + samplesCountPerPeak; x++) {
+                            samplesSum += Math.abs(pcm.readInt16LE(x * 2))
+                        }
+
+                        peaks.push(samplesSum)
+
+                        // find the highest peak
+                        if (samplesSum > highestPeak) {
+                            highestPeak = samplesSum
+                        }
+
+                    }
+
+                    that.printMemory({ file: 'audioDataAnalyzer', step: 'peaks' })
+
+                    // convert the peaks into percentage values, a silent
+                    // track has no highest peak, all its peaks are zero
+                    const peaksInPercent = peaks.map(function (peak) {
+                        return highestPeak === 0 ? 0 : Math.round((peak / highestPeak) * 100)
+                    })
+
+                    callback(null, peaksInPercent)
+
+                }
+            )
 
         })
 
