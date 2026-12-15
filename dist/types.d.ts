@@ -54,5 +54,30 @@ export interface EncodedAudio {
     /** The path of the file, when the input was a file path or a file: URL. */
     path?: string;
 }
+export interface DecodeOptions {
+    /** The format recognized by the first bytes, undefined when unknown. */
+    format: AudioFormat | undefined;
+    /** Stops decoding when it gets aborted. */
+    signal?: AbortSignal;
+}
+/**
+ * Turns encoded audio into decoded audio. The package has two: ffmpegDecoder()
+ * from waveform-data-generator/ffmpeg and builtinDecoder() from
+ * waveform-data-generator/builtin.
+ */
+export interface DecoderPlugin {
+    /** The name used in error messages. */
+    readonly name: string;
+    /** Whether this decoder can decode the format, which is undefined when it is unknown. */
+    canDecode(format: AudioFormat | undefined): boolean;
+    /** Decodes the audio, chunk by chunk; stopping the iteration early has to release every resource. */
+    decode(input: EncodedAudio, options: DecodeOptions): AsyncIterable<DecodedChunk>;
+}
+export interface GeneratePeaksOptions extends PeaksOptions {
+    /** The decoder, or a list of decoders: the first one that can decode the format gets used. */
+    decoder: DecoderPlugin | readonly DecoderPlugin[];
+    /** Stops reading, downloading and decoding when it gets aborted. */
+    signal?: AbortSignal;
+}
 export {};
 //# sourceMappingURL=types.d.ts.map
