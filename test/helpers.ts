@@ -1,5 +1,83 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { mock } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import type { AudioFormat, DecodedChunk, DecoderPlugin, EncodedAudio } from '../src/types.js'
+
+// the tests run from .test-build/test, the repository root is two levels up
+const rootDirectory = new URL('../../', import.meta.url)
+
+/** The demo song, it contains MP3 audio despite its .ogg extension. */
+export const demoTrackPath = fileURLToPath(new URL('demo/868276.ogg', rootDirectory))
+
+/** The peaks of a fixture in test/fixtures, a JSON file with a peaks list. */
+export async function readFixturePeaks(name: string): Promise<number[]> {
+    const fixture = JSON.parse(await readFile(new URL(`test/fixtures/${name}`, rootDirectory), 'utf8')) as { peaks: number[] }
+    return fixture.peaks
+}
+
+/**
+ * Compares peaks with a tolerance: the fixtures were made with one decoder
+ * build, other decoders and builds can round a sample differently.
+ */
+export function assertPeaksClose(actual: readonly number[], expected: readonly number[], tolerance = 1): void {
+    assert.equal(actual.length, expected.length, 'the number of peaks')
+    actual.forEach((peak, index) => {
+        const expectedPeak = expected[index] as number
+        assert.ok(Math.abs(peak - expectedPeak) <= tolerance, `peak ${String(index)} is ${String(peak)}, expected ${String(expectedPeak)}`)
+    })
+}
+
+/**
+ * A WAV file at 44100 Hz (or the given sample rate), with one list of samples
+ * per channel: integers for int16, numbers from -1 to 1 for float32.
+ */
+export function createWav(channels: readonly (readonly number[])[], options: { sampleRate?: number, format?: 'int16' | 'float32' } = {}): Uint8Array {
+    const sampleRate = options.sampleRate ?? 44100
+    const float = options.format === 'float32'
+    const bytesPerSample = float ? 4 : 2
+    const frames = channels[0]?.length ?? 0
+    const blockAlign = channels.length * bytesPerSample
+    const bytes = new Uint8Array(44 + frames * blockAlign)
+    const view = new DataView(bytes.buffer)
+    const text = (offset: number, value: string): void => {
+        for (let index = 0; index < value.length; index++) {
+            view.setUint8(offset + index, value.charCodeAt(index))
+        }
+    }
+    text(0, 'RIFF')
+    view.setUint32(4, 36 + frames * blockAlign, true)
+    text(8, 'WAVE')
+    text(12, 'fmt ')
+    view.setUint32(16, 16, true)
+    view.setUint16(20, float ? 3 : 1, true)
+    view.setUint16(22, channels.length, true)
+    view.setUint32(24, sampleRate, true)
+    view.setUint32(28, sampleRate * blockAlign, true)
+    view.setUint16(32, blockAlign, true)
+    view.setUint16(34, bytesPerSample * 8, true)
+    text(36, 'data')
+    view.setUint32(40, frames * blockAlign, true)
+    for (let frame = 0; frame < frames; frame++) {
+        channels.forEach((channel, index) => {
+            const offset = 44 + frame * blockAlign + index * bytesPerSample
+            const sample = channel[frame] as number
+            if (float) {
+                view.setFloat32(offset, sample, true)
+            } else {
+                view.setInt16(offset, sample, true)
+            }
+        })
+    }
+    return bytes
+}
+
+/** Splits bytes into chunks of the given size, as an async iterable. */
+export async function* chunksOf(bytes: Uint8Array, size: number): AsyncGenerator<Uint8Array> {
+    for (let offset = 0; offset < bytes.length; offset += size) {
+        yield await Promise.resolve(bytes.slice(offset, offset + size))
+    }
+}
 
 async function* fromList(chunks: readonly DecodedChunk[]): AsyncGenerator<DecodedChunk> {
     for (const chunk of chunks) {

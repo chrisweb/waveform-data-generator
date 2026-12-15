@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { DownloadFailedError, InvalidInputError } from '../src/errors.js'
 import { openInput, peek } from '../src/input.js'
 import type { AudioInput } from '../src/types.js'
-import { collect, mockFetch } from './helpers.js'
+import { chunksOf, collect, mockFetch } from './helpers.js'
 
 const content = new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
 
@@ -18,11 +18,6 @@ process.once('exit', () => {
 const filePath = join(directory, 'track.wav')
 await writeFile(filePath, content)
 
-async function* chunksOf(data: Uint8Array, size: number): AsyncGenerator<Uint8Array> {
-    for (let offset = 0; offset < data.length; offset += size) {
-        yield await Promise.resolve(data.slice(offset, offset + size))
-    }
-}
 
 await test('input: a file path gets read, and the path is kept', async () => {
     const input = await openInput(filePath)
