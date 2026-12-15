@@ -131,17 +131,20 @@ await test('builtin: an mp3 with a little damage still gets decoded', async () =
     assert.ok(Math.abs(result.duration - 272.9) < 1, `duration ${String(result.duration)}`)
 })
 
-await test('builtin: a mono mp3 has one channel, also when its header arrives in pieces', async () => {
+await test('builtin: a mono mp3 has one channel, with or without an ID3 tag, also when its header arrives in pieces', async () => {
     await withTemporaryDirectory(async (directory) => {
-        const mp3Path = join(directory, 'mono.mp3')
-        // ffmpeg writes an ID3 tag before the first frame
-        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-ac', '1', '-c:a', 'libmp3lame', mp3Path])
-        const mp3 = new Uint8Array(await readFile(mp3Path))
-        const fromFile = await generatePeaks(mp3Path, { decoder, peaks: 10, channels: 'separate' })
-        assert.equal(fromFile.channelCount, 1)
-        assert.equal(fromFile.peaks.length, 1)
-        const fromBytes = await generatePeaks(chunksOf(mp3, 1), { decoder, peaks: 10, channels: 'separate' })
-        assert.deepEqual(fromBytes, fromFile)
+        // ffmpeg writes an ID3 tag before the first frame, unless id3v2_version is 0
+        for (const [name, tagArguments] of [['tagged.mp3', []], ['untagged.mp3', ['-id3v2_version', '0']]] as const) {
+            const mp3Path = join(directory, name)
+            execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-ac', '1', '-c:a', 'libmp3lame', ...tagArguments, mp3Path])
+            const mp3 = new Uint8Array(await readFile(mp3Path))
+            assert.equal(mp3[0] === 0x49, name === 'tagged.mp3', `${name} starts with an ID3 tag`)
+            const fromFile = await generatePeaks(mp3Path, { decoder, peaks: 10, channels: 'separate' })
+            assert.equal(fromFile.channelCount, 1, name)
+            assert.equal(fromFile.peaks.length, 1, name)
+            const fromBytes = await generatePeaks(chunksOf(mp3, 1), { decoder, peaks: 10, channels: 'separate' })
+            assert.deepEqual(fromBytes, fromFile, name)
+        }
     })
 })
 

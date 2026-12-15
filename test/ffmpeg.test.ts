@@ -213,13 +213,19 @@ await test('ffmpeg: an mp4 download that breaks off leaves no temporary file', a
 
 await test('ffmpeg: aborting the decoder used directly rejects with an AbortError', async () => {
     const controller = new AbortController()
-    const chunks = decoder.decode(await openInput(demoTrackPath), { format: 'mp3', signal: controller.signal })
-    await assert.rejects(async () => {
-        for await (const chunk of chunks) {
-            assert.ok(chunk.sampleRate > 0)
-            controller.abort()
-        }
-    }, { name: 'AbortError' })
+    const encoded = await openInput(demoTrackPath)
+    const chunks = decoder.decode(encoded, { format: 'mp3', signal: controller.signal })
+    try {
+        await assert.rejects(async () => {
+            for await (const chunk of chunks) {
+                assert.ok(chunk.sampleRate > 0)
+                controller.abort()
+            }
+        }, { name: 'AbortError' })
+    } finally {
+        // ffmpeg reads the path itself, generatePeaks would close the stream
+        await encoded.bytes[Symbol.asyncIterator]().return?.()
+    }
 })
 
 await test('ffmpeg: a program that is not ffmpeg is a DecodeFailedError', async () => {
@@ -267,4 +273,29 @@ await test('ffmpeg: exit codes are shown as signed numbers, windows reports them
     assert.equal(formatExitCode(3199971767), '-1094995529')
     assert.equal(formatExitCode(1), '1')
     assert.equal(formatExitCode(null), 'none, ffmpeg was stopped by a signal')
+})
+
+await test('ffmpeg: the error message has the end of a long error output and a signed exit code', async () => {
+    // instead of ffmpeg: a node.js process that writes 70000 characters to
+    // stderr, and exits with the code windows reports for ffmpeg's -1094995529
+    const originalSpawn = childProcess.spawn
+    const spawnMock = mock.method(childProcess, 'spawn', (_command: string, _arguments: string[], options: childProcess.SpawnOptions) => {
+        const child = originalSpawn(process.execPath, ['-e', 'process.stderr.write("x".repeat(70000) + "the end", () => process.exit(1))'], options)
+        const emit = child.emit.bind(child)
+        child.emit = (event: string | symbol, ...values: unknown[]): boolean => event === 'close' ? emit(event, 3199971767, null) : emit(event, ...values)
+        return child
+    })
+    syncBuiltinESMExports()
+    try {
+        await assert.rejects(generatePeaks(demoTrackPath, { decoder }), (error: unknown) => {
+            assert.ok(error instanceof DecodeFailedError)
+            assert.ok(error.message.startsWith('ffmpeg failed (exit code -1094995529): x'), error.message.slice(0, 60))
+            assert.ok(error.message.endsWith('the end'))
+            assert.ok(error.message.length < 65536 + 60, String(error.message.length))
+            return true
+        })
+    } finally {
+        spawnMock.mock.restore()
+        syncBuiltinESMExports()
+    }
 })
