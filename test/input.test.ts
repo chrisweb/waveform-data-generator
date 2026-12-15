@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import fsPromises, { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import fsPromises, { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 import { DownloadFailedError, InvalidInputError } from '../src/errors.js'
 import { openInput, peek } from '../src/input.js'
 import type { AudioInput } from '../src/types.js'
-import { chunksOf, collect, mockFetch } from './helpers.js'
+import { chunksOf, collect, createWav, mockFetch } from './helpers.js'
 
 const content = new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
 
@@ -202,4 +203,36 @@ await test('input: a file that can not be read says why, not that it does not ex
         statMock.mock.restore()
         syncBuiltinESMExports()
     }
+})
+
+await test('input: a file without read permission says why', { skip: process.platform !== 'win32' && process.getuid?.() === 0 ? 'root reads every file' : false }, async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'waveform-test-'))
+    const path = join(directory, 'locked.wav')
+    await writeFile(path, createWav([[1000, 2000]]))
+    try {
+        // stat works on such a file, opening it does not
+        if (process.platform === 'win32') {
+            execFileSync('icacls', [path, '/deny', '*S-1-1-0:(RD)'])
+        } else {
+            await chmod(path, 0)
+        }
+        await assert.rejects(openInput(path), (error: unknown) => {
+            assert.ok(error instanceof InvalidInputError)
+            assert.match(error.message, /can not be read \((EACCES|EPERM)\)/)
+            return true
+        })
+    } finally {
+        if (process.platform === 'win32') {
+            execFileSync('icacls', [path, '/remove:d', '*S-1-1-0'])
+        }
+        await rm(directory, { recursive: true, force: true })
+    }
+})
+
+await test('input: a path below a file does not exist', async () => {
+    await assert.rejects(openInput(join(filePath, 'below')), (error: unknown) => {
+        assert.ok(error instanceof InvalidInputError)
+        assert.match(error.message, /does not exist/)
+        return true
+    })
 })
