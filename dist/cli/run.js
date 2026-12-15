@@ -1,0 +1,165 @@
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import { builtinDecoder } from '../decoders/builtin.js';
+import { ffmpegDecoder } from '../decoders/ffmpeg.js';
+import { InvalidOptionError, WaveformError } from '../errors.js';
+import { generatePeaks, isDecoderPlugin } from '../generate.js';
+import { translateLegacyArguments } from './legacy.js';
+const usage = 'usage: waveform-data-generator <file | URL | -> [--peaks <n>] [--method average|rms] [--channels mix|separate] [--decoder ffmpeg|builtin|auto] [--sample-rate <hz>] [--format json|text] [--plugin <package>]';
+const help = `${usage}
+
+Computes the peaks of an audio file: integers from 0 to 100, relative to the
+loudest peak. Runs server-side only (Node.js).
+
+  <file | URL | ->        a file path, an http(s) URL, or - to read stdin
+  --peaks <n>             the number of peaks (default 200)
+  --method <name>         average (default) or rms
+  --channels <mode>       mix (default) or separate: one list per channel
+  --decoder <name>        ffmpeg (default), builtin (wav and mp3, no ffmpeg
+                          needed) or auto (builtin for wav and mp3, ffmpeg
+                          for the other formats)
+  --sample-rate <hz>      resample first (ffmpeg only)
+  --format <name>         json (default) or text: the peaks, comma separated
+  --plugin <package>      a decoder plugin, tried before the other decoders
+  --help                  this help
+  --version               the version
+
+Exit codes: 0 success, 1 the peaks could not be computed, 2 invalid usage.
+`;
+/** A usage error: exit code 2. */
+class UsageError extends Error {
+}
+function parse(argv) {
+    try {
+        return parseOptions(argv);
+    }
+    catch (error) {
+        throw new UsageError(error.message, { cause: error });
+    }
+}
+function parseOptions(argv) {
+    return parseArgs({
+        args: [...argv],
+        allowPositionals: true,
+        strict: true,
+        options: {
+            'peaks': { type: 'string' },
+            'method': { type: 'string' },
+            'channels': { type: 'string' },
+            'decoder': { type: 'string', default: 'ffmpeg' },
+            'sample-rate': { type: 'string' },
+            'format': { type: 'string', default: 'json' },
+            'plugin': { type: 'string', multiple: true, default: [] },
+            'help': { type: 'boolean', default: false },
+            'version': { type: 'boolean', default: false },
+        },
+    });
+}
+async function loadPlugin(name) {
+    let module;
+    try {
+        // plugins get resolved from the current directory, like the files
+        const resolved = createRequire(join(process.cwd(), 'index.js')).resolve(name);
+        module = await import(pathToFileURL(resolved).href);
+    }
+    catch (error) {
+        throw new UsageError(`the plugin ${name} could not be loaded: ${String(error)}`, { cause: error });
+    }
+    const exported = module.default;
+    const plugin = typeof exported === 'function' ? exported() : exported;
+    if (!isDecoderPlugin(plugin)) {
+        throw new UsageError(`the default export of the plugin ${name} is no decoder plugin`);
+    }
+    return plugin;
+}
+function decodersFor(name, sampleRate) {
+    const ffmpeg = () => ffmpegDecoder(sampleRate === undefined ? {} : { sampleRate: Number(sampleRate) });
+    switch (name) {
+        case 'ffmpeg':
+            return [ffmpeg()];
+        case 'builtin':
+            if (sampleRate !== undefined) {
+                throw new UsageError('--sample-rate needs the ffmpeg decoder, the builtin decoder can not resample');
+            }
+            return [builtinDecoder()];
+        case 'auto':
+            return [builtinDecoder(), ffmpeg()];
+        default:
+            throw new UsageError(`--decoder has to be ffmpeg, builtin or auto, got ${name}`);
+    }
+}
+function inputFor(argument, io) {
+    if (argument === '-') {
+        return io.stdin;
+    }
+    if (/^https?:\/\//i.test(argument)) {
+        return new URL(argument);
+    }
+    return argument;
+}
+/** Runs the command line interface, returns the exit code. */
+export async function runCli(argv, io, version) {
+    try {
+        let args = argv;
+        const legacy = translateLegacyArguments(argv);
+        if (legacy !== null) {
+            if ('error' in legacy) {
+                throw new UsageError(legacy.error);
+            }
+            io.stderr.write(`${legacy.warning}\n`);
+            args = legacy.argv;
+        }
+        const { values, positionals } = parse(args);
+        if (values.help) {
+            io.stdout.write(help);
+            return 0;
+        }
+        if (values.version) {
+            io.stdout.write(`${version}\n`);
+            return 0;
+        }
+        const [input, ...others] = positionals;
+        if (input === undefined || others.length > 0) {
+            throw new UsageError('one input is needed: a file, a URL, or - to read stdin');
+        }
+        if (values.format !== 'json' && values.format !== 'text') {
+            throw new UsageError(`--format has to be json or text, got ${values.format}`);
+        }
+        const plugins = [];
+        for (const name of values.plugin) {
+            plugins.push(await loadPlugin(name));
+        }
+        const decoders = [...plugins, ...decodersFor(values.decoder, values['sample-rate'])];
+        // the values get checked by generatePeaks
+        const options = {
+            ...(values.peaks === undefined ? {} : { peaks: Number(values.peaks) }),
+            ...(values.method === undefined ? {} : { method: values.method }),
+            ...(values.channels === undefined ? {} : { channels: values.channels }),
+        };
+        const result = await generatePeaks(inputFor(input, io), { ...options, decoder: decoders });
+        if (values.format === 'json') {
+            const { peaks, duration, sampleRate, channelCount } = result;
+            io.stdout.write(`${JSON.stringify({ peaks, duration, sampleRate, channelCount })}\n`);
+        }
+        else {
+            const lines = result.channels === 'mix' ? [result.peaks] : result.peaks;
+            io.stdout.write(`${lines.map(line => line.join(',')).join('\n')}\n`);
+        }
+        return 0;
+    }
+    catch (error) {
+        if (error instanceof UsageError || error instanceof InvalidOptionError) {
+            io.stderr.write(`${error.message}\n${usage}\n`);
+            return 2;
+        }
+        if (error instanceof WaveformError) {
+            io.stderr.write(`${error.code}: ${error.message}\n`);
+            return 1;
+        }
+        io.stderr.write(`${String(error)}\n`);
+        return 1;
+    }
+}
+//# sourceMappingURL=run.js.map

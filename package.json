@@ -1,33 +1,61 @@
 {
     "name": "waveform-data-generator",
-    "version": "1.0.1",
-    "description": "nodejs (ffmpeg) waveform data (peaks) generator",
-    "main": "server.js",
+    "version": "2.0.0-beta.0",
+    "description": "Computes the peaks of audio files for waveforms, server-side, with ffmpeg or with in-process decoders",
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "default": "./dist/index.js"
+        },
+        "./ffmpeg": {
+            "types": "./dist/decoders/ffmpeg.d.ts",
+            "default": "./dist/decoders/ffmpeg.js"
+        },
+        "./builtin": {
+            "types": "./dist/decoders/builtin.d.ts",
+            "default": "./dist/decoders/builtin.js"
+        },
+        "./package.json": "./package.json"
+    },
+    "bin": {
+        "waveform-data-generator": "./dist/cli/main.js"
+    },
     "files": [
-        "cli.js",
-        "server.js",
-        "server"
+        "dist"
     ],
+    "sideEffects": false,
+    "engines": {
+        "node": ">=20"
+    },
     "scripts": {
-        "start": "node server.js",
+        "build": "tsc -p tsconfig.build.json",
+        "prepack": "npm run build",
+        "typecheck": "tsc --noEmit",
         "lint": "eslint . --max-warnings 0",
         "lint-fix": "eslint . --fix",
-        "test": "npm run test-coverage",
-        "test-api": "node test/index.js",
-        "test-coverage": "c8 --100 --reporter lcov --reporter text npm run test-api"
+        "test": "npm run build && npm run typecheck && npm run test-coverage",
+        "test-build": "tsc -p tsconfig.test.json",
+        "test-api": "npm run test-build && node .test-build/test/index.js",
+        "test-coverage": "c8 npm run test-api"
     },
     "repository": {
         "type": "git",
-        "url": "git+ssh://git@github.com/chrisweb/waveform-data-generator.git"
+        "url": "git+https://github.com/chrisweb/waveform-data-generator.git"
     },
     "keywords": [
         "waveform",
-        "nodejs",
-        "javascript",
-        "data",
-        "generator",
         "peaks",
-        "ffmpeg"
+        "audio",
+        "visualization",
+        "ffmpeg",
+        "mp3",
+        "wav",
+        "nodejs",
+        "typescript",
+        "cli"
     ],
     "author": "Chris Weber <chris963@gmail.com> (chrisweb)",
     "license": "MIT",
@@ -35,14 +63,18 @@
         "url": "https://github.com/chrisweb/waveform-data-generator/issues"
     },
     "homepage": "https://github.com/chrisweb/waveform-data-generator",
-    "dependencies": {
-        "marked": "18.4.1"
-    },
-    "type": "module",
     "devDependencies": {
         "@eslint/js": "10.0.1",
         "@stylistic/eslint-plugin": "6.1.0",
+        "@types/node": "20.19.43",
         "c8": "12.0.0",
-        "eslint": "10.17.0"
+        "eslint": "10.17.0",
+        "jiti": "2.7.0",
+        "typescript": "6.0.3",
+        "typescript-eslint": "8.76.0"
+    },
+    "dependencies": {
+        "@audio/decode-wav": "2.0.1",
+        "mpg123-decoder": "1.0.3"
     }
 }

@@ -12,3 +12,6 @@ coverage
 
 # plans and design documents, they stay local
 plans/
+
+# compiled tests
+.test-build/

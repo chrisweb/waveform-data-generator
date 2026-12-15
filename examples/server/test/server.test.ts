@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import type { AddressInfo } from 'node:net'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createPeaksServer } from '../src/server.ts'
+
+const audioDirectory = fileURLToPath(new URL('../../../demo/', import.meta.url))
+const v1Peaks = (JSON.parse(await readFile(new URL('../../../test/fixtures/demo-mono-44100.json', import.meta.url), 'utf8')) as { peaks: number[] }).peaks
+
+const server = createPeaksServer({ audioDirectory })
+await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', resolve)
+})
+const origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`
+
+interface ErrorBody {
+    error: { code: string, message: string }
+}
+
+/** A 16-bit mono wav file at 44100 Hz. */
+function wav(samples: number[]): Uint8Array {
+    const bytes = new Uint8Array(44 + samples.length * 2)
+    const view = new DataView(bytes.buffer)
+    const text = (offset: number, value: string): void => {
+        for (let index = 0; index < value.length; index++) {
+            view.setUint8(offset + index, value.charCodeAt(index))
+        }
+    }
+    text(0, 'RIFF')
+    view.setUint32(4, 36 + samples.length * 2, true)
+    text(8, 'WAVE')
+    text(12, 'fmt ')
+    view.setUint32(16, 16, true)
+    view.setUint16(20, 1, true)
+    view.setUint16(22, 1, true)
+    view.setUint32(24, 44100, true)
+    view.setUint32(28, 88200, true)
+    view.setUint16(32, 2, true)
+    view.setUint16(34, 16, true)
+    text(36, 'data')
+    view.setUint32(40, samples.length * 2, true)
+    samples.forEach((sample, index) => {
+        view.setInt16(44 + index * 2, sample, true)
+    })
+    return bytes
+}
+
+await test('example server: shows its readme as home page', async () => {
+    const response = await fetch(`${origin}/`)
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get('content-type') ?? '', /^text\/html/)
+    assert.match(await response.text(), /<h1>waveform-data-generator example server<\/h1>/)
+})
+
+await test('example server: returns the peaks of a file of its audio directory', async () => {
+    const response = await fetch(`${origin}/peaks?file=868276.ogg`)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-type'), 'application/json')
+    const { peaks } = await response.json() as { peaks: number[] }
+    assert.equal(peaks.length, v1Peaks.length)
+    peaks.forEach((peak, index) => {
+        assert.ok(Math.abs(peak - (v1Peaks[index] as number)) <= 1, `peak ${String(index)}`)
+    })
+})
+
+await test('example server: reads no file outside of its audio directory', async () => {
+    for (const file of ['../package.json', '..', '.hidden', '']) {
+        const response = await fetch(`${origin}/peaks?file=${encodeURIComponent(file)}`)
+        assert.equal(response.status, 400, file)
+        assert.equal((await response.json() as ErrorBody).error.code, 'ERR_INVALID_INPUT')
+    }
+})
+
+await test('example server: a missing file is a 404', async () => {
+    const response = await fetch(`${origin}/peaks?file=missing.mp3`)
+    assert.equal(response.status, 404)
+    assert.equal((await response.json() as ErrorBody).error.code, 'ERR_NOT_FOUND')
+})
+
+await test('example server: an invalid option is a 400', async () => {
+    const response = await fetch(`${origin}/peaks?file=868276.ogg&peaks=0`)
+    assert.equal(response.status, 400)
+    assert.equal((await response.json() as ErrorBody).error.code, 'ERR_INVALID_OPTION')
+})
+
+await test('example server: returns the peaks of an uploaded file', async () => {
+    const body = wav([3277, -3277, 6554, -6554, 9830, -9830, 13107, -13107, 16384, -16384])
+    const response = await fetch(`${origin}/peaks?peaks=5&method=average&channels=mix`, { method: 'POST', body })
+    assert.equal(response.status, 200)
+    assert.deepEqual((await response.json() as { peaks: number[] }).peaks, [20, 40, 60, 80, 100])
+})
+
+await test('example server: an upload that is not audio is an error', async () => {
+    const response = await fetch(`${origin}/peaks`, { method: 'POST', body: 'this is not audio' })
+    assert.equal(response.status, 500)
+    assert.equal((await response.json() as ErrorBody).error.code, 'ERR_DECODE_FAILED')
+})
+
+await test('example server: too few samples are a 422', async () => {
+    const response = await fetch(`${origin}/peaks?peaks=200`, { method: 'POST', body: wav([1000, 2000, 3000]) })
+    assert.equal(response.status, 422)
+    assert.equal((await response.json() as ErrorBody).error.code, 'ERR_NOT_ENOUGH_SAMPLES')
+})
+
+await test('example server: other pages are a 404', async () => {
+    for (const [method, path] of [['GET', '/unknown'], ['DELETE', '/peaks'], ['POST', '/']]) {
+        const response = await fetch(`${origin}${String(path)}`, { method: String(method) })
+        assert.equal(response.status, 404, `${String(method)} ${String(path)}`)
+    }
+})
+
+await new Promise((resolve) => {
+    server.close(resolve)
+})

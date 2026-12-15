@@ -1,0 +1,22 @@
+{
+    "name": "waveform-data-generator-example-server",
+    "private": true,
+    "description": "An HTTP server that returns the peaks of audio files, an example of how to use waveform-data-generator",
+    "type": "module",
+    "engines": {
+        "node": ">=22.18"
+    },
+    "scripts": {
+        "start": "node src/main.ts",
+        "typecheck": "tsc --noEmit",
+        "test": "node --test test/server.test.ts"
+    },
+    "dependencies": {
+        "marked": "18.4.1",
+        "waveform-data-generator": "file:../.."
+    },
+    "devDependencies": {
+        "@types/node": "22.20.8",
+        "typescript": "6.0.3"
+    }
+}

@@ -1,0 +1,236 @@
+import assert from 'node:assert/strict'
+import childProcess, { execFileSync } from 'node:child_process'
+import { copyFile, readdir, readFile, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test, { mock } from 'node:test'
+import { ffmpegDecoder } from '../src/decoders/ffmpeg.js'
+import { DecodeFailedError, DecoderUnavailableError, InvalidInputError, InvalidOptionError, NotEnoughSamplesError } from '../src/errors.js'
+import { generatePeaks } from '../src/generate.js'
+import { openInput } from '../src/input.js'
+import type { DecoderPlugin } from '../src/types.js'
+import {
+    assertPeaksClose,
+    chunksOf,
+    createWav,
+    demoTrackPath,
+    mockFetch,
+    readFixturePeaks,
+    withTemporaryDirectory,
+} from './helpers.js'
+
+const decoder = ffmpegDecoder()
+const demoBytes = new Uint8Array(await readFile(demoTrackPath))
+const v1Peaks = await readFixturePeaks('demo-mono-44100.json')
+
+async function temporaryEntries(): Promise<string[]> {
+    return (await readdir(tmpdir())).filter(name => name.startsWith('waveform-data-generator-'))
+}
+
+await test('ffmpeg: the peaks of the demo song stay within 1 of version 1, from a path, bytes and a stream', async () => {
+    for (const input of [demoTrackPath, demoBytes, chunksOf(demoBytes, 65536)]) {
+        const result = await generatePeaks(input, { decoder })
+        assertPeaksClose(result.peaks, v1Peaks)
+        assert.equal(result.channelCount, 2)
+        assert.equal(result.sampleRate, 44100)
+    }
+})
+
+await test('ffmpeg: measures every channel of a 3-channel wav', async () => {
+    const wav = createWav([[0.5, 0.5, 0.5, 0.5], [0.25, -0.25, 0.25, -0.25], [0, 0, 1, 1]], { format: 'float32' })
+    const result = await generatePeaks(wav, { decoder, peaks: 2, channels: 'separate' })
+    assert.deepEqual(result.peaks, [[50, 50], [25, 25], [0, 100]])
+})
+
+await test('ffmpeg: resamples to the sample rate given to the decoder', async () => {
+    const wav = createWav([new Array<number>(1000).fill(10000)])
+    await assert.rejects(generatePeaks(wav, { decoder: ffmpegDecoder({ sampleRate: 11025 }), peaks: 300 }), (error: unknown) => {
+        assert.ok(error instanceof NotEnoughSamplesError)
+        assert.ok(error.samples < 300, `${String(error.samples)} samples`)
+        return true
+    })
+})
+
+await test('ffmpeg: an invalid sample rate is an InvalidOptionError', () => {
+    for (const sampleRate of [0, -1, 1.5]) {
+        assert.throws(() => ffmpegDecoder({ sampleRate }), (error: unknown) => error instanceof InvalidOptionError && error.option === 'sampleRate')
+    }
+})
+
+await test('ffmpeg: decodes an m4a with its index at the end, from a path, bytes and a URL, without leaving temporary files', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const m4aPath = join(directory, 'sine.m4a')
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', '-c:a', 'aac', m4aPath])
+        const m4a = new Uint8Array(await readFile(m4aPath))
+        const before = await temporaryEntries()
+        const fetchMock = mockFetch(() => new Response(m4a))
+        try {
+            for (const input of [m4aPath, m4a, new URL('https://example.com/sine.m4a')]) {
+                const result = await generatePeaks(input, { decoder })
+                assert.equal(result.peaks.length, 200)
+                assert.ok(Math.abs(result.duration - 2) < 0.1, `duration ${String(result.duration)}`)
+            }
+        } finally {
+            fetchMock.restore()
+        }
+        assert.deepEqual(await temporaryEntries(), before)
+    })
+})
+
+await test('ffmpeg: input ffmpeg can not decode is a DecodeFailedError with the explanation of ffmpeg', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const textPath = join(directory, 'notes.txt')
+        await writeFile(textPath, 'this is not audio\n')
+        for (const input of [textPath, new TextEncoder().encode('this is not audio\n')]) {
+            await assert.rejects(generatePeaks(input, { decoder }), (error: unknown) => {
+                assert.ok(error instanceof DecodeFailedError)
+                assert.equal(error.decoder, 'ffmpeg')
+                assert.match(error.message, /^ffmpeg failed \(exit code \d+\): \S/)
+                return true
+            })
+        }
+    })
+})
+
+await test('ffmpeg: a missing ffmpeg is a DecoderUnavailableError', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const missing = ffmpegDecoder({ ffmpegPath: join(directory, 'no-ffmpeg-here') })
+        for (const input of [demoTrackPath, demoBytes]) {
+            await assert.rejects(generatePeaks(input, { decoder: missing }), (error: unknown) => {
+                assert.ok(error instanceof DecoderUnavailableError)
+                assert.equal(error.decoder, 'ffmpeg')
+                assert.match(error.message, /builtin decoder/)
+                return true
+            })
+        }
+    })
+})
+
+await test('ffmpeg: aborting stops ffmpeg and removes the temporary file', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const m4aPath = join(directory, 'sine.m4a')
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=60', '-c:a', 'aac', m4aPath])
+        const m4a = new Uint8Array(await readFile(m4aPath))
+        const before = await temporaryEntries()
+
+        const children: childProcess.ChildProcess[] = []
+        const originalSpawn = childProcess.spawn
+        const spawnMock = mock.method(childProcess, 'spawn', (...parameters: Parameters<typeof childProcess.spawn>) => {
+            const child = originalSpawn(...parameters)
+            children.push(child)
+            return child
+        })
+        syncBuiltinESMExports()
+        try {
+            for (const input of [demoTrackPath, demoBytes, m4a]) {
+                const controller = new AbortController()
+                const reason = new Error('stopped')
+                // aborts as soon as the first decoded chunk arrives
+                const aborting: DecoderPlugin = {
+                    name: 'aborting',
+                    canDecode: () => true,
+                    decode: async function* (encoded, options) {
+                        for await (const chunk of decoder.decode(encoded, options)) {
+                            yield chunk
+                            controller.abort(reason)
+                        }
+                    },
+                }
+                await assert.rejects(generatePeaks(input, { decoder: aborting, signal: controller.signal }), error => error === reason)
+            }
+        } finally {
+            spawnMock.mock.restore()
+            syncBuiltinESMExports()
+        }
+        assert.equal(children.length, 3)
+        for (const child of children) {
+            assert.ok(child.exitCode !== null || child.signalCode !== null, 'ffmpeg still runs')
+        }
+        assert.deepEqual(await temporaryEntries(), before)
+    })
+})
+
+await test('ffmpeg: decodes paths with spaces, non-ascii characters, a leading dash or a colon', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const wavPath = join(directory, 'source.wav')
+        await writeFile(wavPath, createWav([[3277, -3277, 6554, -6554, 9830, -9830, 13107, -13107, 16384, -16384]]))
+        // a colon is not allowed in file names on windows
+        const names = ['my sóng 1.wav', '-dash.wav', ...(process.platform === 'win32' ? [] : ['a:b.wav'])]
+        for (const name of names) {
+            const path = join(directory, name)
+            await copyFile(wavPath, path)
+            const result = await generatePeaks(path, { decoder, peaks: 5 })
+            assert.deepEqual(result.peaks, [20, 40, 60, 80, 100], name)
+        }
+    })
+})
+
+async function* breaksOff(bytes: Uint8Array, after: number): AsyncGenerator<Uint8Array> {
+    yield await Promise.resolve(bytes.slice(0, after))
+    throw new Error('connection lost')
+}
+
+await test('ffmpeg: a download that breaks off fails, instead of giving the peaks of the part that arrived', async () => {
+    await assert.rejects(generatePeaks(breaksOff(demoBytes, 1_000_000), { decoder }), (error: unknown) => {
+        assert.ok(error instanceof InvalidInputError)
+        assert.equal((error.cause as Error).message, 'connection lost')
+        return true
+    })
+})
+
+await test('ffmpeg: a failing input of the decoder used directly is a DecodeFailedError', async () => {
+    const chunks = decoder.decode({ bytes: breaksOff(demoBytes, 1_000_000) }, { format: 'mp3' })
+    await assert.rejects(async () => {
+        for await (const chunk of chunks) {
+            assert.ok(chunk.sampleRate > 0)
+        }
+    }, (error: unknown) => {
+        assert.ok(error instanceof DecodeFailedError)
+        assert.equal(error.message, 'reading the input failed')
+        assert.equal((error.cause as Error).message, 'connection lost')
+        return true
+    })
+})
+
+await test('ffmpeg: an mp4 download that breaks off leaves no temporary file', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const m4aPath = join(directory, 'sine.m4a')
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=10', '-c:a', 'aac', m4aPath])
+        const m4a = new Uint8Array(await readFile(m4aPath))
+        const before = await temporaryEntries()
+        await assert.rejects(generatePeaks(breaksOff(m4a, 20_000), { decoder }), (error: unknown) => {
+            assert.ok(error instanceof InvalidInputError)
+            assert.equal((error.cause as Error).message, 'connection lost')
+            return true
+        })
+        assert.deepEqual(await temporaryEntries(), before)
+    })
+})
+
+await test('ffmpeg: aborting the decoder used directly rejects with an AbortError', async () => {
+    const controller = new AbortController()
+    const chunks = decoder.decode(await openInput(demoTrackPath), { format: 'mp3', signal: controller.signal })
+    await assert.rejects(async () => {
+        for await (const chunk of chunks) {
+            assert.ok(chunk.sampleRate > 0)
+            controller.abort()
+        }
+    }, { name: 'AbortError' })
+})
+
+await test('ffmpeg: a program that is not ffmpeg is a DecodeFailedError', async () => {
+    // node prints its version for -v and exits with 0, no wav
+    const notFfmpeg = ffmpegDecoder({ ffmpegPath: process.execPath })
+    await assert.rejects(generatePeaks(demoTrackPath, { decoder: notFfmpeg }), (error: unknown) => {
+        assert.ok(error instanceof DecodeFailedError)
+        assert.match(error.message, /output of ffmpeg/)
+        return true
+    })
+})
+
+await test('ffmpeg: decodes every format', () => {
+    assert.equal(decoder.name, 'ffmpeg')
+    assert.equal(decoder.canDecode('ogg'), true)
+    assert.equal(decoder.canDecode(undefined), true)
+})
