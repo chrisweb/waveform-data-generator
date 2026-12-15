@@ -1,0 +1,116 @@
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DownloadFailedError, InvalidInputError } from './errors.js';
+async function* single(bytes) {
+    yield await Promise.resolve(bytes);
+}
+function isAsyncIterable(input) {
+    return typeof input === 'object' && input !== null && Symbol.asyncIterator in input;
+}
+async function openFile(filePath, signal) {
+    const path = resolve(filePath);
+    let isFile;
+    try {
+        isFile = (await stat(path)).isFile();
+    }
+    catch (error) {
+        const hint = /^https?:\/\//.test(filePath) ? ', to download a URL pass a URL object: new URL(\'' + filePath + '\')' : '';
+        throw new InvalidInputError(`the file ${path} does not exist${hint}`, { cause: error });
+    }
+    if (!isFile) {
+        throw new InvalidInputError(`${path} is not a file`);
+    }
+    const stream = signal === undefined ? createReadStream(path) : createReadStream(path, { signal });
+    return { bytes: stream, path };
+}
+async function download(url, signal) {
+    const response = await fetch(url, signal === undefined ? {} : { signal });
+    if (!response.ok) {
+        // the body is an error page, not the audio
+        await response.body?.cancel();
+        throw new DownloadFailedError(url.href, response.status);
+    }
+    if (response.body === null) {
+        return { bytes: single(new Uint8Array(0)) };
+    }
+    return { bytes: response.body };
+}
+/**
+ * Turns any AudioInput into a stream of bytes; for file paths and file: URLs
+ * it also returns the path, which a decoder like ffmpeg can read directly.
+ */
+export async function openInput(input, signal) {
+    signal?.throwIfAborted();
+    if (typeof input === 'string') {
+        return openFile(input, signal);
+    }
+    if (input instanceof URL) {
+        if (input.protocol === 'file:') {
+            return openFile(fileURLToPath(input), signal);
+        }
+        if (input.protocol === 'http:' || input.protocol === 'https:') {
+            return download(input, signal);
+        }
+        throw new InvalidInputError(`the protocol ${input.protocol} is not supported, use a file path, a file: URL or an http(s): URL`);
+    }
+    if (input instanceof Uint8Array) {
+        return { bytes: single(input) };
+    }
+    if (input instanceof ArrayBuffer) {
+        return { bytes: single(new Uint8Array(input)) };
+    }
+    if (input instanceof Blob) {
+        return { bytes: input.stream() };
+    }
+    if (isAsyncIterable(input)) {
+        return { bytes: input };
+    }
+    throw new InvalidInputError('the input has to be a file path, a URL, bytes, a Blob or a stream of bytes');
+}
+/**
+ * Reads the first bytes of a stream without losing them: the returned stream
+ * still yields every byte, the peeked ones included.
+ */
+export async function peek(bytes, length) {
+    const iterator = bytes[Symbol.asyncIterator]();
+    const buffered = [];
+    let size = 0;
+    let done = false;
+    while (size < length) {
+        const result = await iterator.next();
+        if (result.done === true) {
+            done = true;
+            break;
+        }
+        buffered.push(result.value);
+        size += result.value.length;
+    }
+    const head = new Uint8Array(Math.min(size, length));
+    let offset = 0;
+    for (const chunk of buffered) {
+        // reading stopped at the chunk that completed the head, only that
+        // last chunk can have more bytes than the head still needs
+        const part = chunk.subarray(0, head.length - offset);
+        head.set(part, offset);
+        offset += part.length;
+    }
+    async function* rest() {
+        yield* buffered;
+        if (done) {
+            return;
+        }
+        try {
+            for (let result = await iterator.next(); result.done !== true; result = await iterator.next()) {
+                yield result.value;
+            }
+        }
+        finally {
+            // the consumer stopped early, release the source
+            await iterator.return?.();
+        }
+    }
+    return { head, bytes: rest() };
+}
+//# sourceMappingURL=input.js.map

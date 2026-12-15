@@ -1,9 +1,19 @@
 {
+    "100": true,
     "all": true,
-    "src": ["src"],
-    "include": ["src/**/*.ts"],
+    "src": [
+        "src"
+    ],
+    "include": [
+        "src/**/*.ts"
+    ],
     "exclude-after-remap": true,
-    "reporter": ["text", "lcov"],
+    "reporter": [
+        "text",
+        "lcov"
+    ],
     "check-coverage": true,
-    "100": true
+    "exclude": [
+        "src/types.ts"
+    ]
 }

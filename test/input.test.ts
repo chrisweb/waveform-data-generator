@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { DownloadFailedError, InvalidInputError } from '../src/errors.js'
+import { openInput, peek } from '../src/input.js'
+import type { AudioInput } from '../src/types.js'
+import { collect, mockFetch } from './helpers.js'
+
+const content = new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+
+const directory = await mkdtemp(join(tmpdir(), 'waveform-test-'))
+process.once('exit', () => {
+    void rm(directory, { recursive: true, force: true })
+})
+const filePath = join(directory, 'track.wav')
+await writeFile(filePath, content)
+
+async function* chunksOf(data: Uint8Array, size: number): AsyncGenerator<Uint8Array> {
+    for (let offset = 0; offset < data.length; offset += size) {
+        yield await Promise.resolve(data.slice(offset, offset + size))
+    }
+}
+
+await test('input: a file path gets read, and the path is kept', async () => {
+    const input = await openInput(filePath)
+    assert.equal(input.path, filePath)
+    assert.deepEqual(await collect(input.bytes), content)
+})
+
+await test('input: a file URL is a path', async () => {
+    const input = await openInput(pathToFileURL(filePath))
+    assert.equal(input.path, filePath)
+    assert.deepEqual(await collect(input.bytes), content)
+})
+
+await test('input: an http URL gets downloaded with fetch', async () => {
+    const fetchMock = mockFetch(() => new Response(content))
+    try {
+        const input = await openInput(new URL('https://example.com/track.wav'))
+        assert.equal(input.path, undefined)
+        assert.deepEqual(await collect(input.bytes), content)
+        assert.deepEqual(fetchMock.requests, ['https://example.com/track.wav'])
+    } finally {
+        fetchMock.restore()
+    }
+})
+
+await test('input: bytes, buffers, blobs and streams get read as they are, without a path', async () => {
+    const inputs: AudioInput[] = [
+        content,
+        content.slice().buffer,
+        new Blob([content]),
+        new Blob([content]).stream(),
+        chunksOf(content, 3),
+    ]
+    for (const audioInput of inputs) {
+        const input = await openInput(audioInput)
+        assert.equal(input.path, undefined)
+        assert.deepEqual(await collect(input.bytes), content)
+    }
+})
+
+await test('input: a missing file is an InvalidInputError', async () => {
+    await assert.rejects(openInput(join(directory, 'missing.wav')), InvalidInputError)
+})
+
+await test('input: a directory is an InvalidInputError', async () => {
+    await assert.rejects(openInput(directory), InvalidInputError)
+})
+
+await test('input: a string that looks like a URL is a path, the error says to pass a URL object', async () => {
+    await assert.rejects(openInput('https://example.com/track.wav'), (error: unknown) => {
+        assert.ok(error instanceof InvalidInputError)
+        assert.match(error.message, /URL object/)
+        return true
+    })
+})
+
+await test('input: an error status of the server is a DownloadFailedError', async () => {
+    const fetchMock = mockFetch(() => new Response('not found', { status: 404 }))
+    try {
+        await assert.rejects(openInput(new URL('https://example.com/missing.wav')), (error: unknown) => {
+            assert.ok(error instanceof DownloadFailedError)
+            assert.equal(error.status, 404)
+            assert.equal(error.url, 'https://example.com/missing.wav')
+            return true
+        })
+    } finally {
+        fetchMock.restore()
+    }
+})
+
+await test('input: a response without a body is an empty input', async () => {
+    const fetchMock = mockFetch(() => new Response(null, { status: 200 }))
+    try {
+        const input = await openInput(new URL('https://example.com/empty.wav'))
+        assert.equal((await collect(input.bytes)).length, 0)
+    } finally {
+        fetchMock.restore()
+    }
+})
+
+await test('input: other URL protocols are an InvalidInputError', async () => {
+    await assert.rejects(openInput(new URL('ftp://example.com/track.wav')), InvalidInputError)
+})
+
+await test('input: anything else is an InvalidInputError', async () => {
+    await assert.rejects(openInput(42 as unknown as AudioInput), InvalidInputError)
+    await assert.rejects(openInput({} as unknown as AudioInput), InvalidInputError)
+})
+
+await test('input: an aborted signal rejects with its reason and downloads nothing', async () => {
+    const fetchMock = mockFetch(() => new Response(content))
+    try {
+        const controller = new AbortController()
+        const reason = new Error('stopped')
+        controller.abort(reason)
+        await assert.rejects(openInput(new URL('https://example.com/track.wav'), controller.signal), reason)
+        await assert.rejects(openInput(filePath, controller.signal), reason)
+        assert.equal(fetchMock.requests.length, 0)
+    } finally {
+        fetchMock.restore()
+    }
+})
+
+await test('input: aborting while a file is being read stops reading it', async () => {
+    const controller = new AbortController()
+    const input = await openInput(filePath, controller.signal)
+    controller.abort()
+    await assert.rejects(collect(input.bytes), { name: 'AbortError' })
+})
+
+await test('input: the signal reaches the download', async () => {
+    const fetchMock = mockFetch(() => new Response(content))
+    try {
+        const controller = new AbortController()
+        const input = await openInput(new URL('https://example.com/track.wav'), controller.signal)
+        assert.deepEqual(await collect(input.bytes), content)
+        assert.equal(fetchMock.signals[0], controller.signal)
+    } finally {
+        fetchMock.restore()
+    }
+})
+
+await test('input: peek returns the first bytes and a stream that still has every byte', async () => {
+    const { head, bytes } = await peek(chunksOf(content, 1), 12)
+    assert.deepEqual(head, content.slice(0, 12))
+    assert.deepEqual(await collect(bytes), content)
+})
+
+await test('input: peek on a short input returns what there is', async () => {
+    const { head, bytes } = await peek(chunksOf(content.slice(0, 5), 2), 12)
+    assert.deepEqual(head, content.slice(0, 5))
+    assert.deepEqual(await collect(bytes), content.slice(0, 5))
+})
+
+await test('input: peek on an empty input returns no bytes', async () => {
+    const { head, bytes } = await peek(chunksOf(new Uint8Array(0), 1), 12)
+    assert.equal(head.length, 0)
+    assert.equal((await collect(bytes)).length, 0)
+})
