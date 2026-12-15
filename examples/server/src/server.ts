@@ -133,6 +133,8 @@ export function createPeaksServer(options: PeaksServerOptions): Server {
             // the library wraps errors of the input, the limit of the upload is one
             const cause = error instanceof InvalidInputError ? error.cause : error
             if (cause instanceof UploadTooLargeError) {
+                // the rest of the upload is not read: the client learns it from the closed connection
+                response.setHeader('Connection', 'close')
                 sendError(response, 413, 'ERR_UPLOAD_TOO_LARGE', cause.message)
             } else if (error instanceof WaveformError) {
                 sendError(response, statusOf(error), error.code, error.message)

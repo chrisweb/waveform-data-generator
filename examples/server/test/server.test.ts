@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -197,5 +198,26 @@ await test('example server: stops decoding when the client disconnects', async (
         await assert.rejects(response)
         const timeout = new Promise<string>(resolve => setTimeout(resolve, 5000, 'still decoding after 5 seconds').unref())
         assert.equal(await Promise.race([stopped.promise.then(() => 'stopped'), timeout]), 'stopped')
+    })
+})
+
+await test('example server: the answer to a too large upload closes the connection, the client would send it all', async () => {
+    await withServer({ audioDirectory, maxUploadBytes: 1000 }, async (ownOrigin) => {
+        const { hostname, port } = new URL(ownOrigin)
+        const { status, connection, closed } = await new Promise<{ status: number, connection: string | undefined, closed: Promise<void> }>((resolve, reject) => {
+            const request = httpRequest({ hostname, port, path: '/peaks', method: 'POST', headers: { 'Content-Length': '2000' } })
+            const closed = new Promise<void>(resolveClose => request.once('close', () => {
+                resolveClose()
+            }))
+            request.once('error', reject)
+            request.once('response', (response) => {
+                response.resume()
+                resolve({ status: response.statusCode ?? 0, connection: response.headers.connection, closed })
+            })
+            request.end(new Uint8Array(2000))
+        })
+        assert.equal(status, 413)
+        assert.equal(connection, 'close')
+        await closed
     })
 })
