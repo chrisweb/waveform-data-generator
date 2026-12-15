@@ -188,7 +188,7 @@ const myDecoder = {
 await generatePeaks('song.ogg', { decoder: [myDecoder, ffmpegDecoder()] })
 ```
 
-The command line loads plugins with `--plugin <package>`: the default export of the package has to be a decoder plugin, or a function that returns one. The package (or a file of it, like `some-package/decoder`) gets found like `import` finds it, in the `node_modules` of the current directory or of a directory above; a path to a file or a directory works too.
+The command line loads plugins with `--plugin <package>`: the default export of the package has to be a decoder plugin, or a function that returns one. It gets found from the current directory: a package with `exports` (or a file of it, like `some-package/decoder`) the way `import` finds it, with the conditions `import`, `node` and `default`; any other package, a file (also without extension) or a directory the way `require.resolve` finds it.
 
 ## Example server
 

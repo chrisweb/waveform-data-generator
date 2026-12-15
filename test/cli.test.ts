@@ -198,7 +198,11 @@ await test('cli: auto uses ffmpeg for every format when the sample rate is set, 
 
 // a plugin package in node_modules, with the given package.json fields
 async function installPlugin(directory: string, name: string, fields: Record<string, unknown>, entry: string): Promise<void> {
-    const packageDirectory = join(directory, 'node_modules', name)
+    await writePlugin(join(directory, 'node_modules', name), name, fields, entry)
+}
+
+// a plugin package in a directory: package.json and the plugin as entry
+async function writePlugin(packageDirectory: string, name: string, fields: Record<string, unknown>, entry: string): Promise<void> {
     await mkdir(join(packageDirectory, dirname(entry)), { recursive: true })
     await writeFile(join(packageDirectory, 'package.json'), JSON.stringify({ name, type: 'module', ...fields }))
     await writeFile(join(packageDirectory, entry), `export default {
@@ -225,6 +229,19 @@ await test('cli: loads plugin packages from the node_modules of the current dire
         await installPlugin(directory, 'subpath-plugin', { exports: subpaths }, 'lib/decoder.js')
         await installPlugin(directory, 'subpath-plugin', { exports: subpaths }, 'lib/decoders/fake.js')
         await installPlugin(directory, 'plain-plugin', {}, 'lib/plugin.js')
+        // without exports, main like in commonjs: without extension, or a directory
+        await installPlugin(directory, 'legacy-main-plugin', { main: 'lib/plugin' }, 'lib/plugin.js')
+        await installPlugin(directory, 'main-directory-plugin', { main: 'lib' }, 'lib/index.js')
+        // the order of the conditions in the package decides, like in node.js; only the right file exists
+        await installPlugin(directory, 'condition-order-plugin', { exports: { node: './node.js', import: './import.js' } }, 'node.js')
+        // of two patterns with the same prefix the longer one wins
+        await installPlugin(directory, 'pattern-length-plugin', { exports: { './d/*': './a/*', './d/*.js': './b/*.js' } }, 'b/x.js')
+        // a null condition is not exported, the default after it does not count
+        await installPlugin(directory, 'null-condition-plugin', { exports: { import: null, default: './x.js' } }, 'x.js')
+        // * matches at least one character
+        await installPlugin(directory, 'empty-match-plugin', { exports: { './p/*': './lib/*.js' } }, 'lib/.js')
+        // exported, but the file is missing
+        await installPlugin(directory, 'missing-file-plugin', { exports: './missing.js' }, 'other.js')
         // installed, but nothing for import: like import, no fallback to index.js
         await installPlugin(directory, 'require-only-plugin', { exports: { require: './plugin.cjs' } }, 'index.js')
         await installPlugin(directory, 'require-array-plugin', { exports: [{ require: './plugin.cjs' }] }, 'index.js')
@@ -234,7 +251,7 @@ await test('cli: loads plugin packages from the node_modules of the current dire
         // a project directory below the node_modules, like a monorepo package
         process.chdir(nested)
         try {
-            for (const name of ['esm-only-plugin', 'default-plugin', 'string-plugin', 'main-plugin', 'index-plugin', 'array-plugin', '@scope/scoped-plugin', 'subpath-plugin/decoder', 'subpath-plugin/decoders/fake', 'plain-plugin/lib/plugin.js']) {
+            for (const name of ['esm-only-plugin', 'default-plugin', 'string-plugin', 'main-plugin', 'index-plugin', 'array-plugin', '@scope/scoped-plugin', 'subpath-plugin/decoder', 'subpath-plugin/decoders/fake', 'plain-plugin/lib/plugin.js', 'legacy-main-plugin', 'main-directory-plugin', 'condition-order-plugin', 'pattern-length-plugin/d/x.js']) {
                 const { code, stdout, stderr } = await cli([demoTrackPath, '--plugin', name, '--peaks', '5'])
                 assert.equal(code, 0, `${name}: ${stderr}`)
                 assert.deepEqual((JSON.parse(stdout) as { peaks: number[] }).peaks, [20, 40, 60, 80, 100], name)
@@ -242,10 +259,37 @@ await test('cli: loads plugin packages from the node_modules of the current dire
             const missing = await cli([demoTrackPath, '--plugin', 'not-installed-plugin'])
             assert.equal(missing.code, 2)
             assert.match(missing.stderr, /not-installed-plugin/)
-            for (const [name, subpath] of [['require-only-plugin', '.'], ['require-array-plugin', '.'], ['subpath-plugin/missing', './missing'], ['subpath-plugin/decoders/internal/x', './decoders/internal/x'], ['string-plugin/other', './other']]) {
+            // one message, not a message wrapped in another
+            assert.doesNotMatch(missing.stderr, /Error: the plugin/)
+            const missingFile = await cli([demoTrackPath, '--plugin', 'missing-file-plugin'])
+            assert.equal(missingFile.code, 2)
+            assert.match(missingFile.stderr, /the plugin missing-file-plugin could not be loaded: .*missing\.js/)
+            for (const [name, subpath] of [['require-only-plugin', '.'], ['require-array-plugin', '.'], ['subpath-plugin/missing', './missing'], ['null-condition-plugin', '.'], ['empty-match-plugin/p/', './p/'], ['subpath-plugin/decoders/internal/x', './decoders/internal/x'], ['string-plugin/other', './other']]) {
                 const notExported = await cli([demoTrackPath, '--plugin', String(name)])
                 assert.equal(notExported.code, 2, String(name))
                 assert.ok(notExported.stderr.includes(`exports nothing for import at ${String(subpath)}`), notExported.stderr)
+            }
+        } finally {
+            process.chdir(originalDirectory)
+        }
+    })
+})
+
+await test('cli: loads plugins from paths like require.resolve, and a package from inside itself', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        // a directory with the entry in main, and a file given without extension
+        await writePlugin(join(directory, 'local-package'), 'local-package', { main: 'dist/index.js' }, 'dist/index.js')
+        await writePlugin(join(directory, 'local'), 'local', {}, 'plugin.js')
+        // a package refers to itself by its name, when it has exports (only import: require.resolve can not)
+        await writePlugin(join(directory, 'self'), 'self-plugin', { exports: { import: './self.js' } }, 'self.js')
+        const originalDirectory = process.cwd()
+        process.chdir(directory)
+        try {
+            for (const [name, cwd] of [['./local-package', directory], ['./local/plugin', directory], ['self-plugin', join(directory, 'self')]]) {
+                process.chdir(String(cwd))
+                const { code, stdout, stderr } = await cli([demoTrackPath, '--plugin', String(name), '--peaks', '5'])
+                assert.equal(code, 0, `${String(name)}: ${stderr}`)
+                assert.deepEqual((JSON.parse(stdout) as { peaks: number[] }).peaks, [20, 40, 60, 80, 100], String(name))
             }
         } finally {
             process.chdir(originalDirectory)
