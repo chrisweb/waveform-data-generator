@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { mock } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { AudioFormat, DecodedChunk, DecoderPlugin, EncodedAudio } from '../src/types.js'
@@ -70,6 +72,16 @@ export function createWav(channels: readonly (readonly number[])[], options: { s
         })
     }
     return bytes
+}
+
+/** Runs the callback with a new temporary directory, removed afterwards. */
+export async function withTemporaryDirectory<T>(callback: (directory: string) => Promise<T>): Promise<T> {
+    const directory = await mkdtemp(join(tmpdir(), 'waveform-test-'))
+    try {
+        return await callback(directory)
+    } finally {
+        await rm(directory, { recursive: true, force: true, maxRetries: 5 })
+    }
 }
 
 /** Splits bytes into chunks of the given size, as an async iterable. */

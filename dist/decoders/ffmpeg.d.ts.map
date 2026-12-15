@@ -1,0 +1,1 @@
+{"version":3,"file":"ffmpeg.d.ts","sourceRoot":"","sources":["../../src/decoders/ffmpeg.ts"],"names":[],"mappings":"AASA,OAAO,KAAK,EAAgB,aAAa,EAA+B,MAAM,aAAa,CAAA;AAG3F,MAAM,WAAW,oBAAoB;IACjC,uEAAuE;IACvE,UAAU,CAAC,EAAE,MAAM,CAAA;IACnB,gFAAgF;IAChF,UAAU,CAAC,EAAE,MAAM,CAAA;CACtB;AA+HD;;;GAGG;AACH,wBAAgB,aAAa,CAAC,OAAO,GAAE,oBAAyB,GAAG,aAAa,CAW/E"}

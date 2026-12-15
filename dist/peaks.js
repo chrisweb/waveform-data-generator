@@ -2,8 +2,12 @@ import { InvalidInputError, NoAudioError, NotEnoughSamplesError } from './errors
 import { resolvePeaksOptions } from './options.js';
 // the length of the audio is only known at the end, so the samples get
 // summed up in fine windows right away; once there are too many fine windows,
-// neighbouring pairs get merged, which keeps the memory needed flat
-const minimumWindowLimit = 65536;
+// neighbouring pairs get merged, which keeps the memory needed flat (2 MB per
+// measured channel); at the end, a fine window on the boundary of two peaks
+// gets split between them in proportion, at least 64 fine windows per peak
+// keep the difference to exact peak windows far below 1
+const minimumWindowLimit = 262144;
+const windowsPerPeak = 64;
 const initialCapacity = 1024;
 function mixChannels(channelData, length) {
     const mixed = new Float32Array(length);
@@ -19,13 +23,14 @@ function mixChannels(channelData, length) {
     return mixed;
 }
 export function createPeaksAccumulator(options) {
-    // an even number, at least 16 fine windows for each peak
-    const windowLimit = Math.max(minimumWindowLimit, options.peaks * 16);
+    // an even number
+    const windowLimit = Math.max(minimumWindowLimit, options.peaks * windowsPerPeak);
+    const measure = options.method === 'average' ? Math.abs : (sample) => sample * sample;
     let sampleRate = 0;
     let channelCount = 0;
-    // per measured channel (one for mix): the sums of the fine windows
-    let sumAbs = [];
-    let sumSquares = [];
+    // per measured channel (one for mix): the sums of the fine windows, of
+    // the absolute samples (average) or of their squares (rms)
+    let sums = [];
     let windowSize = 1;
     let windowCount = 0;
     // frames in the last fine window
@@ -35,36 +40,32 @@ export function createPeaksAccumulator(options) {
         sampleRate = chunk.sampleRate;
         channelCount = chunk.channelData.length;
         const measured = options.channels === 'mix' ? 1 : channelCount;
-        const capacity = Math.min(initialCapacity, windowLimit);
-        sumAbs = Array.from({ length: measured }, () => new Float64Array(capacity));
-        sumSquares = Array.from({ length: measured }, () => new Float64Array(capacity));
+        sums = Array.from({ length: measured }, () => new Float64Array(initialCapacity));
     }
     function merge() {
         const half = windowLimit / 2;
-        for (const sums of [...sumAbs, ...sumSquares]) {
+        for (const channelSums of sums) {
             for (let index = 0; index < half; index++) {
-                sums[index] = sums[2 * index] + sums[2 * index + 1];
+                channelSums[index] = channelSums[2 * index] + channelSums[2 * index + 1];
             }
-            sums.fill(0, half);
+            channelSums.fill(0, half);
         }
         windowCount = half;
         windowSize *= 2;
     }
     function grow() {
-        const capacity = Math.min(sumAbs[0].length * 2, windowLimit);
-        const enlarge = (sums) => {
+        const capacity = Math.min(sums[0].length * 2, windowLimit);
+        sums = sums.map((channelSums) => {
             const larger = new Float64Array(capacity);
-            larger.set(sums);
+            larger.set(channelSums);
             return larger;
-        };
-        sumAbs = sumAbs.map(enlarge);
-        sumSquares = sumSquares.map(enlarge);
+        });
     }
     function nextWindow() {
         if (windowCount === windowLimit) {
             merge();
         }
-        if (windowCount === sumAbs[0].length) {
+        if (windowCount === sums[0].length) {
             grow();
         }
         windowCount++;
@@ -100,17 +101,12 @@ export function createPeaksAccumulator(options) {
             const take = Math.min(windowSize - filled, length - index);
             const window = windowCount - 1;
             sources.forEach((source, measured) => {
-                let abs = 0;
-                let squares = 0;
+                let sum = 0;
                 for (let frame = index; frame < index + take; frame++) {
-                    const sample = source[frame];
-                    abs += Math.abs(sample);
-                    squares += sample * sample;
+                    sum += measure(source[frame]);
                 }
-                const sumsAbs = sumAbs[measured];
-                const sumsSquares = sumSquares[measured];
-                sumsAbs[window] = sumsAbs[window] + abs;
-                sumsSquares[window] = sumsSquares[window] + squares;
+                const channelSums = sums[measured];
+                channelSums[window] = channelSums[window] + sum;
             });
             filled += take;
             index += take;
@@ -128,7 +124,6 @@ export function createPeaksAccumulator(options) {
         // frames after the last whole peak are dropped
         const peakSize = Math.floor(frames / options.peaks);
         const lastFrame = options.peaks * peakSize;
-        const sums = options.method === 'average' ? sumAbs : sumSquares;
         const peakSums = sums.map(() => new Float64Array(options.peaks));
         const peakFrames = new Float64Array(options.peaks);
         for (let window = 0; window < windowCount; window++) {
@@ -136,12 +131,18 @@ export function createPeaksAccumulator(options) {
             if (firstFrame >= lastFrame) {
                 break;
             }
-            const peak = Math.floor(firstFrame / peakSize);
-            peakFrames[peak] = peakFrames[peak] + (window === windowCount - 1 ? filled : windowSize);
-            sums.forEach((channelSums, measured) => {
-                const target = peakSums[measured];
-                target[peak] = target[peak] + channelSums[window];
-            });
+            const size = window === windowCount - 1 ? filled : windowSize;
+            const endFrame = firstFrame + size;
+            // a window on the boundary of two peaks gets split between them,
+            // in proportion to the frames each of them covers
+            for (let peak = Math.floor(firstFrame / peakSize); peak < options.peaks && peak * peakSize < endFrame; peak++) {
+                const overlap = Math.min(endFrame, (peak + 1) * peakSize) - Math.max(firstFrame, peak * peakSize);
+                peakFrames[peak] = peakFrames[peak] + overlap;
+                sums.forEach((channelSums, measured) => {
+                    const target = peakSums[measured];
+                    target[peak] = target[peak] + channelSums[window] * overlap / size;
+                });
+            }
         }
         const values = peakSums.map(channelSums => Array.from(channelSums, (sum, peak) => {
             const mean = sum / peakFrames[peak];
