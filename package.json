@@ -1,6 +1,6 @@
 {
     "name": "waveform-data-generator",
-    "version": "1.0.1",
+    "version": "2.0.0-beta.0",
     "description": "Computes the peaks of audio files for waveforms, server-side, with ffmpeg or with in-process decoders",
     "type": "module",
     "main": "./dist/index.js",

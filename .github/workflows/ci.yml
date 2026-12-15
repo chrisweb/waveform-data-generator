@@ -27,7 +27,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      # the generator runs ffmpeg and ffprobe, the tests decode real audio
+      # the decoders use ffmpeg, the tests decode real audio
       # a static build from github, the ubuntu package mirrors were sometimes
       # so slow that installing the ffmpeg package took up to half an hour
       - name: Install ffmpeg (linux)
@@ -42,5 +42,18 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install ffmpeg -y --no-progress
       - run: npm ci
+      # the lint type-checks the example too, it needs its dependencies
+      - name: Install the dependencies of the example server
+        working-directory: examples/server
+        run: npm ci
       - run: npm run lint
       - run: npm test
+      # the build is part of the repository, it has to match the sources
+      - name: Verify that dist is up to date
+        if: runner.os == 'Linux'
+        run: git diff --exit-code -- dist
+      # node.js runs the typescript of the example directly since 22.18
+      - name: Test the example server
+        if: matrix.node != 20
+        working-directory: examples/server
+        run: npm run typecheck && npm test
