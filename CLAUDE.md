@@ -16,7 +16,7 @@ Generates waveform peaks (a list of 0–100 integers) from audio files, through 
 
 The CLI requires exactly 7 positional arguments: `SERVER_DIRECTORY TRACK_ID EXTENSION PEAKS_AMOUNT SERVICE OUTPUT_FORMAT DETECT_FORMAT`. `DETECT_FORMAT` is `true` (ask ffprobe), `false` (assume 44100 Hz mono) or `sr=22050` (mono at that sample rate).
 
-CI (`.github/workflows/ci.yml`) runs lint and tests on Node 22, 24, 26 (Linux) and 26 (Windows).
+CI (`.github/workflows/ci.yml`) runs lint and tests on Node 20, 22, 24, 26 (Linux) and 26 (Windows). On Linux it downloads a static ffmpeg build from the GitHub releases of BtbN/FFmpeg-Builds, because installing the Ubuntu package sometimes took up to half an hour; Windows uses `choco`. Node 20 is the oldest version the dependencies support (`marked` 18, ESLint 10, c8 12); keep supporting old versions for as long as the dependencies allow.
 
 ## Releases
 
