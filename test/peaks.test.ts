@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { InvalidInputError, InvalidOptionError, NoAudioError, NotEnoughSamplesError } from '../src/errors.js'
 import { resolvePeaksOptions } from '../src/options.js'
 import { computePeaks, createPeaksAccumulator } from '../src/peaks.js'
@@ -166,15 +168,24 @@ await test('peaks: a long track gives the peaks of plain floor windows, within 1
     }
 })
 
+/** Collects the garbage: gc() is only there with --expose-gc, which a running process can still turn on. */
+function collectGarbage(): void {
+    setFlagsFromString('--expose-gc')
+    ;(runInNewContext('gc') as () => void)()
+}
+
 await test('peaks: a long track does not need memory in proportion to its length', () => {
     // 15 minutes are enough to merge the fine windows several times
     const second = Float32Array.from({ length: 44100 }, (_, index) => Math.sin(index / 10))
     const chunk = { channelData: [second, second], sampleRate: 44100 }
     const accumulator = createPeaksAccumulator(resolvePeaksOptions(undefined))
+    // the garbage of the chunks would count without a collection first
+    collectGarbage()
     const before = process.memoryUsage()
     for (let seconds = 0; seconds < 900; seconds++) {
         accumulator.add(chunk)
     }
+    collectGarbage()
     const after = process.memoryUsage()
     const result = accumulator.finish()
     assert.equal(result.peaks.length, 200)
