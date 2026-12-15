@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { exec, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, rmSync, statSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import https from 'node:https'
 import { syncBuiltinESMExports } from 'node:module'
 import path from 'node:path'
 import { Readable } from 'node:stream'
-import test from 'node:test'
-import { mock } from 'node:test'
+import test, { mock } from 'node:test'
 import AudioDataAnalyzer from '../server/library/audioDataAnalyzer.js'
 import FileDownloader from '../server/library/fileDownloader.js'
-import { getLocalWaveData, getRemoteWaveData } from '../server/library/waveformData.js'
+import { getLocalWaveData, getRemoteWaveData, getWaveData } from '../server/library/waveformData.js'
 import {
     assertPeaksMatch,
     createBitmap,
@@ -32,6 +31,14 @@ const stereoPeaks = await readFixturePeaks('demo-stereo.json')
 // every test works on copies in a temporary directory, so that no test
 // can modify the demo song or write into the downloads directory
 const trackDirectory = await createTemporaryDirectory()
+
+// remove the directory when the process ends, also when a test failed or
+// crashed; the after() hook of node:test can not be used, with top-level
+// awaited tests it already runs after the first test
+process.once('exit', function () {
+    rmSync(trackDirectory, { recursive: true, force: true, maxRetries: 5 })
+})
+
 await fs.copyFile(demoTrackPath, path.join(trackDirectory, '868276.ogg'))
 
 // 1000 samples of the same loudness, at 44100 Hz
@@ -50,6 +57,14 @@ const timeout = { timeout: 60000 }
 function getLocalPeaks(queryObject) {
     return new Promise(function (resolve) {
         getLocalWaveData({ serverDirectory: trackDirectory, ...queryObject }, function (error, peaks) {
+            resolve({ error, peaks })
+        })
+    })
+}
+
+function getPeaks(queryObject) {
+    return new Promise(function (resolve) {
+        getWaveData(queryObject, function (error, peaks) {
             resolve({ error, peaks })
         })
     })
@@ -197,6 +212,12 @@ await test('cli: uses an already downloaded track instead of downloading it agai
     const { code, stdout } = await runCli([trackDirectory, '868276', 'ogg', '200', 'jamendo', 'json', 'false'])
     assert.equal(code, 0)
     assertPeaksMatch(JSON.parse(stdout).peaks, monoPeaks)
+})
+
+await test('cli: accepts the output format and the format detection in upper case', timeout, async function () {
+    const { code, stdout } = await runCli([trackDirectory, '868276', 'ogg', '200', 'local', 'JSON', 'TRUE'])
+    assert.equal(code, 0)
+    assertPeaksMatch(JSON.parse(stdout).peaks, stereoPeaks)
 })
 
 // peaks
@@ -415,6 +436,35 @@ await test('download: reports when the track cannot be saved', timeout, async fu
     })
 })
 
+await test('local: the service name local is not case sensitive', timeout, async function () {
+    await withFakeJamendo({}, async function (requests) {
+        // the local service reports a missing track instead of downloading it
+        const { error } = await getPeaks({ serverDirectory: trackDirectory, trackId: 'missing', service: 'LOCAL' })
+        assert.equal(error, 'the file does not exist')
+        assert.equal(requests.length, 0)
+    })
+})
+
+await test('download: the track format is not case sensitive', timeout, async function () {
+    const serverDirectory = path.join(trackDirectory, 'upper-case-downloads')
+    await withFakeJamendo({}, async function (requests) {
+        const { error } = await getPeaks({ serverDirectory, trackId: '868276', trackFormat: 'OGG', service: 'jamendo' })
+        assert.equal(error, null)
+        assert.equal(requests[0].path, '/download/track/868276/ogg')
+    })
+})
+
+await test('download: uses jamendo for an unknown service name', timeout, async function () {
+    const serverDirectory = path.join(trackDirectory, 'unknown-service-downloads')
+    await withFakeJamendo({}, async function (requests) {
+        // the readme uses jamendo.com as service name
+        const { error } = await getPeaks({ serverDirectory, trackId: '868276', trackFormat: 'ogg', service: 'jamendo.com' })
+        assert.equal(error, null)
+        assert.equal(requests[0].hostname, 'prod-1.storage.jamendo.com')
+        assert.equal(requests[0].path, '/download/track/868276/ogg')
+    })
+})
+
 await test('download: reports a missing track id', timeout, async function () {
     await withFakeJamendo({}, async function (requests) {
         const { error } = await getRemotePeaks({ serverDirectory: trackDirectory })
@@ -553,4 +603,30 @@ await test('server: starts on the port of the PORT variable from any working dir
     }
 })
 
-await fs.rm(trackDirectory, { recursive: true, force: true })
+// package
+
+await test('package: contains only the generator, not the demo song, the tests or the development files', timeout, async function () {
+    const stdout = await new Promise(function (resolve, reject) {
+        // a dry run only lists the files, it does not create a package
+        exec('npm pack --dry-run --json', { cwd: rootDirectory }, function (error, stdout) {
+            if (error) {
+                reject(error)
+            } else {
+                resolve(stdout)
+            }
+        })
+    })
+    // npm 12 returns an object with the package name as key, older
+    // versions an array, Object.values works with both
+    const files = Object.values(JSON.parse(stdout))[0].files.map(function (file) {
+        return file.path
+    })
+    // the server renders the readme as its home page
+    for (const file of ['cli.js', 'server.js', 'server/bootstrap.js', 'server/library/waveformData.js', 'README.md']) {
+        assert.ok(files.includes(file), file + ' is missing')
+    }
+    const unexpected = files.filter(function (file) {
+        return !/^(cli\.js|server\.js|server\/.+\.js|README\.md|LICENSE|package\.json)$/.test(file)
+    })
+    assert.deepEqual(unexpected, [])
+})

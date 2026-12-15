@@ -49,10 +49,12 @@ Everything uses Node-style `callback(error, result)`, where errors are mostly pl
 - Small WAV files built by `createWav` give peaks that can be calculated by hand.
 - No test uses the network: `fakeJamendo` mocks `https.request` and calls `syncBuiltinESMExports()`, which is needed because the library imports `request` as a named export. Mocks of `fs` work the same way.
 - The CLI and `server.js` tests run real child processes; c8 collects the coverage of the CLI children, but not of the killed server, so `server.js` is not in the coverage report.
-- Every test works in a temporary copy, never in `demo/` or `downloads/`.
+- Every test works in a temporary copy, never in `demo/` or `downloads/`. A `process.once('exit')` handler removes it; don't use the `after()` hook of `node:test`, with top-level awaited tests it runs after the first test.
+- 100% coverage only means every line ran: to check that a test really protects a behaviour, break the code on purpose and run the tests.
 
 ## Things to know
 
 - The server is a local tool, not deployed. There is no client in this repo (the old `client/` folder was removed in 2023): the demo that draws and plays a waveform is `examples/simple-waveform` in the waveform-visualizer repo, which runs its own server, also on port 35000 by default.
 - `demo/868276.ogg` contains mp3 audio; ffmpeg detects the codec from the content, not the extension.
+- The `files` list in `package.json` limits the npm package to `cli.js`, `server.js` and `server/` (npm adds README, LICENSE and package.json); a test runs `npm pack --dry-run` and fails on any other file, so the demo song, tests and dev files never get published.
 - The code uses 4-space indentation and no semicolons (enforced by ESLint), although `.editorconfig` says 2 spaces.
