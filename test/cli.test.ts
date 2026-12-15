@@ -218,15 +218,23 @@ await test('cli: loads plugin packages from the node_modules of the current dire
         await installPlugin(directory, 'string-plugin', { exports: './lib/plugin.js' }, 'lib/plugin.js')
         await installPlugin(directory, 'main-plugin', { main: './main.js' }, 'main.js')
         await installPlugin(directory, 'index-plugin', {}, 'index.js')
-        // no condition import uses: the entry falls back to index.js
+        await installPlugin(directory, 'array-plugin', { exports: [{ require: './plugin.cjs' }, './fallback.js'] }, 'fallback.js')
+        await installPlugin(directory, '@scope/scoped-plugin', { exports: { '.': { import: './scoped.js' } } }, 'scoped.js')
+        // subpaths of a package: exported, with a pattern, or a file of a package without exports
+        const subpaths = { '.': './main.js', './decoder': { import: './lib/decoder.js' }, './decoders/*': './lib/decoders/*.js', './decoders/internal/*': null }
+        await installPlugin(directory, 'subpath-plugin', { exports: subpaths }, 'lib/decoder.js')
+        await installPlugin(directory, 'subpath-plugin', { exports: subpaths }, 'lib/decoders/fake.js')
+        await installPlugin(directory, 'plain-plugin', {}, 'lib/plugin.js')
+        // installed, but nothing for import: like import, no fallback to index.js
         await installPlugin(directory, 'require-only-plugin', { exports: { require: './plugin.cjs' } }, 'index.js')
+        await installPlugin(directory, 'require-array-plugin', { exports: [{ require: './plugin.cjs' }] }, 'index.js')
         const nested = join(directory, 'project', 'src')
         await mkdir(nested, { recursive: true })
         const originalDirectory = process.cwd()
         // a project directory below the node_modules, like a monorepo package
         process.chdir(nested)
         try {
-            for (const name of ['esm-only-plugin', 'default-plugin', 'string-plugin', 'main-plugin', 'index-plugin', 'require-only-plugin']) {
+            for (const name of ['esm-only-plugin', 'default-plugin', 'string-plugin', 'main-plugin', 'index-plugin', 'array-plugin', '@scope/scoped-plugin', 'subpath-plugin/decoder', 'subpath-plugin/decoders/fake', 'plain-plugin/lib/plugin.js']) {
                 const { code, stdout, stderr } = await cli([demoTrackPath, '--plugin', name, '--peaks', '5'])
                 assert.equal(code, 0, `${name}: ${stderr}`)
                 assert.deepEqual((JSON.parse(stdout) as { peaks: number[] }).peaks, [20, 40, 60, 80, 100], name)
@@ -234,6 +242,11 @@ await test('cli: loads plugin packages from the node_modules of the current dire
             const missing = await cli([demoTrackPath, '--plugin', 'not-installed-plugin'])
             assert.equal(missing.code, 2)
             assert.match(missing.stderr, /not-installed-plugin/)
+            for (const [name, subpath] of [['require-only-plugin', '.'], ['require-array-plugin', '.'], ['subpath-plugin/missing', './missing'], ['subpath-plugin/decoders/internal/x', './decoders/internal/x'], ['string-plugin/other', './other']]) {
+                const notExported = await cli([demoTrackPath, '--plugin', String(name)])
+                assert.equal(notExported.code, 2, String(name))
+                assert.ok(notExported.stderr.includes(`exports nothing for import at ${String(subpath)}`), notExported.stderr)
+            }
         } finally {
             process.chdir(originalDirectory)
         }

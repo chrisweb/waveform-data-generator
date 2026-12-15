@@ -7,20 +7,59 @@ export class PluginError extends Error {
 }
 // the conditions import uses in node.js, in this order
 const conditions = ['import', 'node', 'default'];
-/** The file of an exports value, following the conditions, undefined when none matches. */
-function exportedFile(value) {
-    if (typeof value === 'string') {
-        return value;
+/** The file of an exports target: a path, a list of targets, or conditions; undefined when none matches. */
+function conditionalFile(target) {
+    if (typeof target === 'string') {
+        return target;
     }
-    if (typeof value === 'object' && value !== null) {
+    if (Array.isArray(target)) {
+        for (const item of target) {
+            const file = conditionalFile(item);
+            if (file !== undefined) {
+                return file;
+            }
+        }
+        return undefined;
+    }
+    if (typeof target === 'object' && target !== null) {
         for (const condition of conditions) {
-            const file = exportedFile(value[condition]);
+            const file = conditionalFile(target[condition]);
             if (file !== undefined) {
                 return file;
             }
         }
     }
     return undefined;
+}
+/** The file exports gives for a subpath ('.' or './sub'), with * patterns: the longest prefix wins. */
+function exportedFile(exportsValue, subpath) {
+    const map = exportsValue;
+    const hasSubpaths = typeof exportsValue === 'object' && exportsValue !== null && !Array.isArray(exportsValue) && Object.keys(map).some(key => key.startsWith('.'));
+    if (!hasSubpaths) {
+        // the exports are the entry of the package itself
+        return subpath === '.' ? conditionalFile(exportsValue) : undefined;
+    }
+    if (subpath in map) {
+        return conditionalFile(map[subpath]);
+    }
+    let best;
+    for (const [key, target] of Object.entries(map)) {
+        const star = key.indexOf('*');
+        const prefix = key.slice(0, star);
+        const suffix = key.slice(star + 1);
+        if (star >= 0 && subpath.length >= key.length - 1 && subpath.startsWith(prefix) && subpath.endsWith(suffix) && prefix.length > (best?.prefix.length ?? -1)) {
+            const match = subpath.slice(prefix.length, subpath.length - suffix.length);
+            best = { prefix, file: conditionalFile(target)?.replaceAll('*', match) };
+        }
+    }
+    return best?.file;
+}
+/** The package and the subpath of a specifier: @scope/name/sub has the package @scope/name and the subpath ./sub. */
+function splitSpecifier(specifier) {
+    const parts = specifier.split('/');
+    const nameLength = specifier.startsWith('@') ? 2 : 1;
+    const rest = parts.slice(nameLength).join('/');
+    return { packageName: parts.slice(0, nameLength).join('/'), subpath: rest === '' ? '.' : `./${rest}` };
 }
 /** Finds node_modules/<name> in the directory or in one of its parents. */
 function findPackage(name, directory) {
@@ -33,23 +72,30 @@ function findPackage(name, directory) {
 }
 /**
  * The file of a plugin: a path (relative to the current directory), or a
- * package in a node_modules of the current directory or above, whose entry
- * gets found the way import finds it (exports with the import, node and
- * default conditions, then main, then index.js).
+ * package, or a file of a package, in a node_modules of the current
+ * directory or above, found the way import finds it: exports with the
+ * import, node and default conditions; without exports main, index.js, or
+ * the path of the file in the package.
  */
 function pluginFile(name, directory) {
     if (name.startsWith('.') || isAbsolute(name)) {
         const path = resolve(directory, name);
         return existsSync(join(path, 'index.js')) ? join(path, 'index.js') : path;
     }
-    const packageDirectory = findPackage(name, directory);
+    const { packageName, subpath } = splitSpecifier(name);
+    const packageDirectory = findPackage(packageName, directory);
     if (packageDirectory === undefined) {
         throw new PluginError(`the plugin ${name} is not installed in ${directory} or in a directory above`);
     }
     const packageJson = JSON.parse(readFileSync(join(packageDirectory, 'package.json'), 'utf8'));
-    const exportsValue = packageJson.exports;
-    const exported = exportedFile(typeof exportsValue === 'object' && '.' in exportsValue ? exportsValue['.'] : exportsValue);
-    return join(packageDirectory, exported ?? packageJson.main ?? 'index.js');
+    if (packageJson.exports === undefined) {
+        return join(packageDirectory, subpath === '.' ? packageJson.main ?? 'index.js' : subpath);
+    }
+    const file = exportedFile(packageJson.exports, subpath);
+    if (file === undefined) {
+        throw new PluginError(`the package ${packageName} exports nothing for import at ${subpath}`);
+    }
+    return join(packageDirectory, file);
 }
 /** Loads a decoder plugin: its default export is a plugin, or a function that returns one. */
 export async function loadPlugin(name, directory) {
