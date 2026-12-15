@@ -1,13 +1,11 @@
-import { createRequire } from 'node:module'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { builtinDecoder } from '../decoders/builtin.js'
 import { ffmpegDecoder } from '../decoders/ffmpeg.js'
 import { InvalidOptionError, WaveformError } from '../errors.js'
-import { generatePeaks, isDecoderPlugin } from '../generate.js'
+import { generatePeaks } from '../generate.js'
 import type { AudioInput, ChannelMode, DecoderPlugin, PeaksMethod, PeaksOptions } from '../types.js'
 import { translateLegacyArguments } from './legacy.js'
+import { loadPlugin, PluginError } from './plugins.js'
 
 export interface CliIo {
     stdout: { write(text: string): unknown }
@@ -68,23 +66,6 @@ function parseOptions(argv: readonly string[]) {
     })
 }
 
-async function loadPlugin(name: string): Promise<DecoderPlugin> {
-    let module: { default?: unknown }
-    try {
-        // plugins get resolved from the current directory, like the files
-        const resolved = createRequire(join(process.cwd(), 'index.js')).resolve(name)
-        module = await import(pathToFileURL(resolved).href) as { default?: unknown }
-    } catch (error) {
-        throw new UsageError(`the plugin ${name} could not be loaded: ${String(error)}`, { cause: error })
-    }
-    const exported = module.default
-    const plugin: unknown = typeof exported === 'function' ? (exported as () => unknown)() : exported
-    if (!isDecoderPlugin(plugin)) {
-        throw new UsageError(`the default export of the plugin ${name} is no decoder plugin`)
-    }
-    return plugin
-}
-
 function decodersFor(name: string, sampleRate: string | undefined): DecoderPlugin[] {
     const ffmpeg = (): DecoderPlugin => ffmpegDecoder(sampleRate === undefined ? {} : { sampleRate: Number(sampleRate) })
     switch (name) {
@@ -96,7 +77,8 @@ function decodersFor(name: string, sampleRate: string | undefined): DecoderPlugi
             }
             return [builtinDecoder()]
         case 'auto':
-            return [builtinDecoder(), ffmpeg()]
+            // only ffmpeg can resample, with a sample rate it decodes every format
+            return sampleRate === undefined ? [builtinDecoder(), ffmpeg()] : [ffmpeg()]
         default:
             throw new UsageError(`--decoder has to be ffmpeg, builtin or auto, got ${name}`)
     }
@@ -107,7 +89,11 @@ function inputFor(argument: string, io: CliIo): AudioInput {
         return io.stdin
     }
     if (/^https?:\/\//i.test(argument)) {
-        return new URL(argument)
+        try {
+            return new URL(argument)
+        } catch (error) {
+            throw new UsageError(`${argument} is not a valid URL`, { cause: error })
+        }
     }
     return argument
 }
@@ -142,7 +128,7 @@ export async function runCli(argv: readonly string[], io: CliIo, version: string
         }
         const plugins: DecoderPlugin[] = []
         for (const name of values.plugin) {
-            plugins.push(await loadPlugin(name))
+            plugins.push(await loadPlugin(name, process.cwd()))
         }
         const decoders = [...plugins, ...decodersFor(values.decoder, values['sample-rate'])]
         // the values get checked by generatePeaks
@@ -161,7 +147,7 @@ export async function runCli(argv: readonly string[], io: CliIo, version: string
         }
         return 0
     } catch (error) {
-        if (error instanceof UsageError || error instanceof InvalidOptionError) {
+        if (error instanceof UsageError || error instanceof PluginError || error instanceof InvalidOptionError) {
             io.stderr.write(`${error.message}\n${usage}\n`)
             return 2
         }

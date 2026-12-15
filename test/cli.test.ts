@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -177,4 +177,65 @@ await test('cli: the bin prints the version of the package', async () => {
     const { version } = JSON.parse(await readFile(join(rootDirectory, 'package.json'), 'utf8')) as { version: string }
     const { stdout } = await promisify(execFile)(process.execPath, [join(rootDirectory, '.test-build/src/cli/main.js'), '--version'])
     assert.equal(stdout, `${version}\n`)
+})
+
+await test('cli: an invalid URL is an invalid usage', async () => {
+    const { code, stderr } = await cli(['http://'])
+    assert.equal(code, 2)
+    assert.match(stderr, /usage: waveform-data-generator/)
+})
+
+await test('cli: auto uses ffmpeg for every format when the sample rate is set, only ffmpeg can resample', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const wavPath = join(directory, 'constant.wav')
+        await writeFile(wavPath, createWav([new Array<number>(1000).fill(10000)]))
+        // at 11025 Hz only about 250 of the 1000 samples are left
+        const { code, stderr } = await cli([wavPath, '--decoder', 'auto', '--sample-rate', '11025', '--peaks', '300'])
+        assert.equal(code, 1)
+        assert.match(stderr, /^ERR_NOT_ENOUGH_SAMPLES: /)
+    })
+})
+
+// a plugin package in node_modules, with the given package.json fields
+async function installPlugin(directory: string, name: string, fields: Record<string, unknown>, entry: string): Promise<void> {
+    const packageDirectory = join(directory, 'node_modules', name)
+    await mkdir(join(packageDirectory, dirname(entry)), { recursive: true })
+    await writeFile(join(packageDirectory, 'package.json'), JSON.stringify({ name, type: 'module', ...fields }))
+    await writeFile(join(packageDirectory, entry), `export default {
+    name: '${name}',
+    canDecode: () => true,
+    decode: async function* () {
+        yield { channelData: [Float32Array.from([0.1, 0.2, 0.3, 0.4, 0.5])], sampleRate: 5 }
+    },
+}
+`)
+}
+
+await test('cli: loads plugin packages from the node_modules of the current directory, like import does', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        await installPlugin(directory, 'esm-only-plugin', { exports: { '.': { node: { import: './dist/index.js' } } } }, 'dist/index.js')
+        await installPlugin(directory, 'default-plugin', { exports: { default: './plugin.js' } }, 'plugin.js')
+        await installPlugin(directory, 'string-plugin', { exports: './lib/plugin.js' }, 'lib/plugin.js')
+        await installPlugin(directory, 'main-plugin', { main: './main.js' }, 'main.js')
+        await installPlugin(directory, 'index-plugin', {}, 'index.js')
+        // no condition import uses: the entry falls back to index.js
+        await installPlugin(directory, 'require-only-plugin', { exports: { require: './plugin.cjs' } }, 'index.js')
+        const nested = join(directory, 'project', 'src')
+        await mkdir(nested, { recursive: true })
+        const originalDirectory = process.cwd()
+        // a project directory below the node_modules, like a monorepo package
+        process.chdir(nested)
+        try {
+            for (const name of ['esm-only-plugin', 'default-plugin', 'string-plugin', 'main-plugin', 'index-plugin', 'require-only-plugin']) {
+                const { code, stdout, stderr } = await cli([demoTrackPath, '--plugin', name, '--peaks', '5'])
+                assert.equal(code, 0, `${name}: ${stderr}`)
+                assert.deepEqual((JSON.parse(stdout) as { peaks: number[] }).peaks, [20, 40, 60, 80, 100], name)
+            }
+            const missing = await cli([demoTrackPath, '--plugin', 'not-installed-plugin'])
+            assert.equal(missing.code, 2)
+            assert.match(missing.stderr, /not-installed-plugin/)
+        } finally {
+            process.chdir(originalDirectory)
+        }
+    })
 })
