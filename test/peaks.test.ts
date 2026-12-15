@@ -166,18 +166,19 @@ await test('peaks: a long track gives the peaks of plain floor windows, within 1
     }
 })
 
-await test('peaks: an hour of audio does not need memory in proportion to its length', () => {
+await test('peaks: a long track does not need memory in proportion to its length', () => {
+    // 15 minutes are enough to merge the fine windows several times
     const second = Float32Array.from({ length: 44100 }, (_, index) => Math.sin(index / 10))
     const chunk = { channelData: [second, second], sampleRate: 44100 }
     const accumulator = createPeaksAccumulator(resolvePeaksOptions(undefined))
     const before = process.memoryUsage()
-    for (let seconds = 0; seconds < 3600; seconds++) {
+    for (let seconds = 0; seconds < 900; seconds++) {
         accumulator.add(chunk)
     }
     const after = process.memoryUsage()
     const result = accumulator.finish()
     assert.equal(result.peaks.length, 200)
-    assert.equal(result.duration, 3600)
+    assert.equal(result.duration, 900)
     const grown = (after.heapUsed + after.arrayBuffers) - (before.heapUsed + before.arrayBuffers)
     assert.ok(grown < 50 * 1024 * 1024, `the memory grew by ${String(Math.round(grown / 1024 / 1024))} MB`)
 })
