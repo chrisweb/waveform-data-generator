@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createPeaksServer } from '../src/server.ts'
+import type { DecoderPlugin } from 'waveform-data-generator'
+import { createPeaksServer, type PeaksServerOptions } from '../src/server.ts'
 
 const audioDirectory = fileURLToPath(new URL('../../../demo/', import.meta.url))
 const v1Peaks = (JSON.parse(await readFile(new URL('../../../test/fixtures/demo-mono-44100.json', import.meta.url), 'utf8')) as { peaks: number[] }).peaks
@@ -91,9 +92,9 @@ await test('example server: returns the peaks of an uploaded file', async () => 
     assert.deepEqual((await response.json() as { peaks: number[] }).peaks, [20, 40, 60, 80, 100])
 })
 
-await test('example server: an upload that is not audio is an error', async () => {
+await test('example server: an upload that can not be decoded is a 422', async () => {
     const response = await fetch(`${origin}/peaks`, { method: 'POST', body: 'this is not audio' })
-    assert.equal(response.status, 500)
+    assert.equal(response.status, 422)
     assert.equal((await response.json() as ErrorBody).error.code, 'ERR_DECODE_FAILED')
 })
 
@@ -112,4 +113,89 @@ await test('example server: other pages are a 404', async () => {
 
 await new Promise((resolve) => {
     server.close(resolve)
+})
+
+/** Runs fn with a server of its own, with other options than the server above. */
+async function withServer(options: PeaksServerOptions, fn: (origin: string) => Promise<void>): Promise<void> {
+    const ownServer = createPeaksServer(options)
+    await new Promise<void>((resolve) => {
+        ownServer.listen(0, '127.0.0.1', resolve)
+    })
+    try {
+        await fn(`http://127.0.0.1:${String((ownServer.address() as AddressInfo).port)}`)
+    } finally {
+        await new Promise((resolve) => {
+            ownServer.close(resolve)
+        })
+    }
+}
+
+/** A promise and the function that resolves it. */
+function deferred(): { promise: Promise<void>, resolve: () => void } {
+    let resolve = (): void => undefined
+    const promise = new Promise<void>((resolvePromise) => {
+        resolve = resolvePromise
+    })
+    return { promise, resolve }
+}
+
+/** A stream of the bytes in chunks of the given size, sent without a content length. */
+function streamOf(bytes: Uint8Array, size: number): ReadableStream<Uint8Array> {
+    let offset = 0
+    return new ReadableStream({
+        pull(controller) {
+            if (offset >= bytes.length) {
+                controller.close()
+                return
+            }
+            controller.enqueue(bytes.slice(offset, offset + size))
+            offset += size
+        },
+    })
+}
+
+await test('example server: an upload larger than the limit is a 413, also without a content length', async () => {
+    await withServer({ audioDirectory, maxUploadBytes: 1000 }, async (ownOrigin) => {
+        // a wav goes to the builtin decoder, unknown bytes to ffmpeg
+        for (const body of [wav(new Array<number>(1000).fill(1000)), new Uint8Array(2000).fill(1)]) {
+            const withLength = await fetch(`${ownOrigin}/peaks`, { method: 'POST', body })
+            assert.equal(withLength.status, 413)
+            assert.equal((await withLength.json() as ErrorBody).error.code, 'ERR_UPLOAD_TOO_LARGE')
+            const streamed = await fetch(`${ownOrigin}/peaks`, { method: 'POST', body: streamOf(body, 400), duplex: 'half' })
+            assert.equal(streamed.status, 413)
+            assert.equal((await streamed.json() as ErrorBody).error.code, 'ERR_UPLOAD_TOO_LARGE')
+        }
+        const small = await fetch(`${ownOrigin}/peaks?peaks=5`, { method: 'POST', body: streamOf(wav(new Array<number>(400).fill(1000)), 400), duplex: 'half' })
+        assert.equal(small.status, 200)
+    })
+})
+
+await test('example server: stops decoding when the client disconnects', async () => {
+    const started = deferred()
+    const stopped = deferred()
+    // decodes for 10 seconds, so that a server that does not stop it still ends
+    const slow: DecoderPlugin = {
+        name: 'slow',
+        canDecode: () => true,
+        decode: async function* () {
+            started.resolve()
+            try {
+                for (let chunk = 0; chunk < 2000; chunk++) {
+                    yield { channelData: [new Float32Array(1000)], sampleRate: 44100 }
+                    await new Promise(resolve => setTimeout(resolve, 5))
+                }
+            } finally {
+                stopped.resolve()
+            }
+        },
+    }
+    await withServer({ audioDirectory, decoders: [slow] }, async (ownOrigin) => {
+        const client = new AbortController()
+        const response = fetch(`${ownOrigin}/peaks?file=868276.ogg`, { signal: client.signal })
+        await started.promise
+        client.abort()
+        await assert.rejects(response)
+        const timeout = new Promise<string>(resolve => setTimeout(resolve, 5000, 'still decoding after 5 seconds').unref())
+        assert.equal(await Promise.race([stopped.promise.then(() => 'stopped'), timeout]), 'stopped')
+    })
 })

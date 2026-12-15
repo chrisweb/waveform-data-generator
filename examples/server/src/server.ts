@@ -2,17 +2,23 @@ import { stat, readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { marked } from 'marked'
-import { generatePeaks, InvalidInputError, WaveformError, type AudioInput, type ChannelMode, type PeaksMethod, type PeaksOptions } from 'waveform-data-generator'
+import { generatePeaks, InvalidInputError, WaveformError, type AudioInput, type ChannelMode, type DecoderPlugin, type PeaksMethod, type PeaksOptions } from 'waveform-data-generator'
 import { builtinDecoder } from 'waveform-data-generator/builtin'
 import { ffmpegDecoder } from 'waveform-data-generator/ffmpeg'
 
 export interface PeaksServerOptions {
     /** The directory GET /peaks?file= reads from. */
     audioDirectory: string
+    /** The decoders, by default WAV and MP3 in-process and every other format with ffmpeg. */
+    decoders?: DecoderPlugin[]
+    /** The largest upload in bytes, by default 100 MiB. */
+    maxUploadBytes?: number
 }
 
-// WAV and MP3 in-process, every other format with ffmpeg
-const decoders = [builtinDecoder(), ffmpegDecoder()]
+const defaultMaxUploadBytes = 100 * 1024 * 1024
+
+/** An upload larger than the limit, a 413. */
+class UploadTooLargeError extends Error {}
 
 // a plain file name: no path, and not a hidden file
 const fileNamePattern = /^\w[\w .-]*$/
@@ -34,6 +40,7 @@ function statusOf(error: WaveformError): number {
             return 400
         case 'ERR_NO_AUDIO':
         case 'ERR_NOT_ENOUGH_SAMPLES':
+        case 'ERR_DECODE_FAILED':
             return 422
         default:
             return 500
@@ -60,7 +67,19 @@ async function isFile(path: string): Promise<boolean> {
     }
 }
 
-async function handle(request: IncomingMessage, response: ServerResponse, options: PeaksServerOptions): Promise<void> {
+/** The body of the request, which fails once it is larger than the limit. */
+async function* limitedBody(request: IncomingMessage, limit: number): AsyncGenerator<Uint8Array> {
+    let size = 0
+    for await (const chunk of request as AsyncIterable<Uint8Array>) {
+        size += chunk.length
+        if (size > limit) {
+            throw new UploadTooLargeError(`the upload is larger than ${String(limit)} bytes`)
+        }
+        yield chunk
+    }
+}
+
+async function handle(request: IncomingMessage, response: ServerResponse, options: PeaksServerOptions, signal: AbortSignal): Promise<void> {
     const url = new URL(request.url ?? '/', 'http://localhost')
     if (request.method === 'GET' && url.pathname === '/') {
         const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8')
@@ -84,18 +103,38 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
         }
         input = path
     } else {
-        // the body of the request, a stream of bytes
-        input = request
+        const limit = options.maxUploadBytes ?? defaultMaxUploadBytes
+        if (Number(request.headers['content-length'] ?? 0) > limit) {
+            throw new UploadTooLargeError(`the upload is larger than ${String(limit)} bytes`)
+        }
+        // the body of the request, also without a content length never more than the limit
+        input = limitedBody(request, limit)
     }
-    const result = await generatePeaks(input, { ...peaksOptions(url), decoder: decoders })
+    const decoders = options.decoders ?? [builtinDecoder(), ffmpegDecoder()]
+    const result = await generatePeaks(input, { ...peaksOptions(url), decoder: decoders, signal })
     send(response, 200, 'application/json', JSON.stringify(result))
 }
 
 /** An HTTP server that returns the peaks of audio files. */
 export function createPeaksServer(options: PeaksServerOptions): Server {
     return createServer((request, response) => {
-        handle(request, response, options).catch((error: unknown) => {
-            if (error instanceof WaveformError) {
+        // a client that disconnects stops the decoding
+        const controller = new AbortController()
+        response.once('close', () => {
+            if (!response.writableEnded) {
+                controller.abort()
+            }
+        })
+        handle(request, response, options, controller.signal).catch((error: unknown) => {
+            if (controller.signal.aborted) {
+                // nobody waits for an answer
+                return
+            }
+            // the library wraps errors of the input, the limit of the upload is one
+            const cause = error instanceof InvalidInputError ? error.cause : error
+            if (cause instanceof UploadTooLargeError) {
+                sendError(response, 413, 'ERR_UPLOAD_TOO_LARGE', cause.message)
+            } else if (error instanceof WaveformError) {
                 sendError(response, statusOf(error), error.code, error.message)
             } else {
                 sendError(response, 500, 'ERR_INTERNAL', String(error))
