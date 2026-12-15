@@ -6,6 +6,8 @@ export default defineConfig(
     globalIgnores([
         'coverage/',
         'downloads/',
+        // local plans and design documents, not part of the project
+        'plans/',
     ]),
     {
         name: 'custom/linter-options',

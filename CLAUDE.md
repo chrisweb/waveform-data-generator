@@ -31,6 +31,8 @@ Every release follows these steps:
 
 In the PR description, refer to the ticket with `refs #N`, not `closes #N`: GitHub closes a ticket as soon as a PR with `closes #N` gets merged into `main`, which is before the release is done.
 
+Plans and design documents (brainstorming specs, implementation plans) go into `plans/`, which is git-ignored: they stay local and never get committed. Use it instead of the default locations of planning skills (like `docs/superpowers/`).
+
 ## Architecture
 
 Both entry points pass a `queryObject` of raw strings to `getWaveData` in `server/library/waveformData.js`. All parsing, defaults and validation of parameters live there (`queryObjectToOptions`, `validateOptions`), so the CLI and the web interface accept the same values. `getWaveData` uses `getLocalWaveData` for the service `local` and `getRemoteWaveData` for any other service.
