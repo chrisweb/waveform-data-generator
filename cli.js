@@ -1,107 +1,40 @@
-import { getLocalWaveData, getRemoteWaveData } from './server/library/waveformData.js'
+import { getWaveData } from './server/library/waveformData.js'
 
-const queryObject = {}
+const parameters = process.argv.slice(2)
 
-process.argv.forEach(function (value, index, array) {
+if (parameters.length !== 7) {
 
-    const commandParametersLength = array.length - 2
+    const error = 'invalid parameters length, please call the cli with the following parameters: node cli SERVER_PATH TRACK_NAME TRACK_EXTENSION AMOUT_OF_PEAKS LOCAL_OR_REMOTE_SERVICENAME PEAKSLIST_OUTPUT_FORMAT TRACK_FORMAT_DETECTION\n'
 
-    if (commandParametersLength !== 7) {
+    process.stderr.write(error + '\n')
 
-        const error = 'invalid parameters length, please call the cli with the following parameters: node cli SERVER_PATH TRACK_NAME TRACK_EXTENSION AMOUT_OF_PEAKS LOCAL_OR_REMOTE_SERVICENAME PEAKSLIST_OUTPUT_FORMAT TRACK_FORMAT_DETECTION\n'
+    process.exitCode = 1
 
-        process.stderr.write(error + "\n")
+} else {
 
-        process.exit(1)
+    const [serverDirectory, trackId, trackFormat, peaksAmount, service, outputFormat, detectFormat] = parameters
 
-    }
+    // the values get parsed (peaksAmount, detectFormat, ...) the same way
+    // as the parameters of the web interface
+    const queryObject = { serverDirectory, trackId, trackFormat, peaksAmount, service, detectFormat }
 
-    if (index === 2) {
-        queryObject.serverDirectory = value
-    }
+    getWaveData(queryObject, function outputResponseFunction(error, peaks) {
 
-    if (index === 3) {
-        queryObject.trackId = value
-    }
-
-    if (index === 4) {
-        queryObject.trackFormat = value.toLowerCase()
-    }
-
-    if (index === 5) {
-        queryObject.peaksAmount = parseInt(value)
-    }
-
-    if (index === 6) {
-        queryObject.service = value.toLowerCase()
-    }
-
-    if (index === 7) {
-        queryObject.outputFormat = value.toLowerCase()
-    }
-
-    if (index === 8) {
-
-        if (typeof value === 'boolean') {
-            queryObject.detectFormat = value
-        } else {
-
-            const detectFormat = value.toLowerCase()
-
-            if (detectFormat === 'true') {
-                queryObject.detectFormat = true
-            } else if (detectFormat.substr(0, 2) === 'sr') {
-                const splittedDetectFormat = detectFormat.split('=')
-                queryObject.detectFormat = parseInt(splittedDetectFormat[1])
-            } else {
-                queryObject.detectFormat = false
-            }
-
+        // the exit code gets set instead of calling process.exit, which
+        // could end the process before the output got written
+        if (error) {
+            process.stderr.write(error + '\n')
+            process.exitCode = 1
+            return
         }
-    }
-})
-
-const outputResponse = function outputResponseFunction(error, peaks) {
-
-    if (error) {
-        process.stderr.write(error + "\n")
-        process.exit(1)
-    } else {
-
-        let output = ''
 
         // outputFormat can be json or text
-        if (queryObject.outputFormat === 'json') {
-
-            const outputData = {
-                "peaks": peaks
-            }
-
-            output = JSON.stringify(outputData)
-
+        if (outputFormat.toLowerCase() === 'json') {
+            process.stdout.write(JSON.stringify({ peaks }) + '\n')
         } else {
-
-            const peaksString = ''
-            let i
-            const peaksLength = peaks.length
-
-            for (i = 0; i < peaksLength; i++) {
-                peaksString += peaks[i] + ','
-            }
-
-            output = peaksString.substring(0, peaksString.length - 1)
-
+            process.stdout.write(peaks.join(',') + '\n')
         }
 
-        process.stdout.write(output + "\n")
+    })
 
-        process.exit(0)
-
-    }
-}
-
-if (queryObject.service === 'local') {
-    getLocalWaveData(queryObject, outputResponse)
-} else {
-    getRemoteWaveData(queryObject, outputResponse)
 }

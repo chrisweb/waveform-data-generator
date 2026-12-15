@@ -1,49 +1,26 @@
-import { exists as _exists, existsSync, mkdir, mkdirSync } from 'fs'
+import { exists as _exists, mkdir } from 'fs'
 
 class DirectoryManager {
-
-    constructor() {
-    }
 
     /**
      *
      * check if the directory exists
      *
      * @param {type} directory
-     * @param {type} callback
+     * @param {type} callback called with (null, true or false)
      * @returns {undefined}
      */
     exists(directory, callback) {
 
-        //console.log('directory exists? directory: ' + directory)
-
-        if (callback !== undefined) {
-
-            if (directory !== undefined) {
-
-                // async exists
-                _exists(directory, function (exists) {
-                    callback(null, exists)
-                })
-
-            } else {
-                callback('directory is undefined')
-            }
-
-        } else {
-
-            if (directory !== undefined) {
-                existsSync(directory)
-            } else {
-                throw 'directory is undefined'
-            }
-
-        }
+        _exists(directory, function (exists) {
+            callback(null, exists)
+        })
 
     }
+
     /**
      *
-     * create a new directory
+     * create a new directory, with the default permissions
      *
      * @param {type} directory
      * @param {type} callback
@@ -51,25 +28,7 @@ class DirectoryManager {
      */
     create(directory, callback) {
 
-        //console.log('create directory: ' + directory)
-
-        if (callback !== undefined) {
-
-            mkdir(directory, 666, function (error) {
-
-                if (!error) {
-                    callback(null)
-                } else {
-                    callback(error)
-                }
-
-            })
-
-        } else {
-
-            return mkdirSync(directory, 666)
-
-        }
+        mkdir(directory, callback)
 
     }
 }

@@ -1,160 +1,72 @@
 import { createServer } from 'http'
-import { readFile, statSync, createReadStream } from 'fs'
-import { parse } from 'url'
-import { parse as _parse } from 'querystring'
-import { getRemoteWaveData } from './library/waveformData.js'
+import { readFile } from 'fs'
+import { getWaveData } from './library/waveformData.js'
 import { marked } from 'marked'
 
-const serverPort = process.env.PORT || 35000
-const serverIp = process.env.HOSTNAME || '127.0.0.1'
+// relative to this file, so that the server can get started from any directory
+const readmeUrl = new URL('../README.md', import.meta.url)
+
+const respond = function respondFunction(response, statusCode, contentType, body) {
+    response.writeHead(statusCode, { 'Content-Type': contentType })
+    response.end(body)
+}
 
 /**
- * 
- * create a new nodejs server handle incoming requests
- * 
- * @param {type} request
- * @param {type} response
+ *
+ * create a new nodejs server that handles incoming requests
+ *
+ * @returns {import('http').Server}
  */
-const server = createServer(function (request, response) {
+const createWaveformServer = function createWaveformServerFunction() {
 
-    // parse the url
-    const urlParts = parse(request.url)
+    return createServer(function (request, response) {
 
-    // check if its is the url of a javascript file
-    if (urlParts.pathname.split('.').pop() === 'js') {
-
-        // if the file exists send it to the client
-        // not really secure but this is a prototype
-        // TODO: filter the file request
-        readFile('client' + urlParts.pathname, function (error, fileContent) {
-
-            if (!error) {
-                // send the static file to the client
-                response.writeHead(200, { 'Content-Type': 'application/javascript' })
-                response.write(fileContent)
-                response.end()
-            } else {
-                // the file was not on the server send a 404 page to the client
-                response.writeHead(404, { 'Content-Type': 'text/html' })
-                response.write('page not found')
-                response.end()
-            }
-
-        })
-
-    } else {
-
-        let queryObject
+        // the host is not used, it is only needed to parse the path and query
+        const url = new URL(request.url, 'http://localhost')
+        const queryObject = Object.fromEntries(url.searchParams)
 
         // handle the "routes"
-        switch (urlParts.pathname) {
+        switch (url.pathname) {
             case '/':
-                /*fs.readFile('client/index.html', function (error, html) {
 
-                    if (!error) {
-                        // send the main html page to the client
-                        response.writeHead(200, { 'Content-Type': 'text/html' })
-                        response.write(html)
-                        response.end()
-                    } else {
+                readFile(readmeUrl, 'utf-8', function (error, document) {
+
+                    if (error) {
                         // the main page could not be found return a page not
                         // found message
-                        response.writeHead(404, { 'Content-Type': 'text/html' })
-                        response.write('page not found')
-                        response.end()
+                        respond(response, 404, 'text/html', 'page not found')
+                        return
                     }
 
-                })*/
-
-                readFile('README.md', 'utf-8', function (error, document) {
-
-                    if (!error) {
-                        // send the main html page to the client
-                        response.writeHead(200, { 'Content-Type': 'text/html' })
-                        response.write(marked(document))
-                        response.end()
-                    } else {
-                        // the main page could not be found return a page not
-                        // found message
-                        response.writeHead(404, { 'Content-Type': 'text/html' })
-                        response.write('page not found')
-                        response.end()
-                    }
+                    // send the readme as main html page to the client
+                    respond(response, 200, 'text/html', marked(document))
 
                 })
 
                 break
             case '/getwavedata':
 
-                queryObject = _parse(urlParts.query)
+                getWaveData(queryObject, function (error, peaks) {
 
-                if (typeof queryObject !== 'undefined') {
-
-                    getRemoteWaveData(queryObject, function (error, peaks) {
-
-                        if (!error) {
-                            // success, send the track peaks to the client
-                            response.writeHead(200, { 'Content-Type': 'application/json' })
-                            response.write('{ "peaks": ' + JSON.stringify(peaks) + ' }')
-                            response.end()
-                        } else {
-                            // fail, send the error to the client
-                            response.writeHead(500, { 'Content-Type': 'application/json' })
-                            response.write('{ error: ' + error + ' }')
-                            response.end()
-                        }
-
-                    })
-
-                }
-
-                break
-            case '/getTrack':
-
-                queryObject = _parse(urlParts.query)
-
-                //console.log(queryObject)
-
-                if (typeof queryObject !== 'undefined' && queryObject.trackId !== 'undefined' && queryObject.trackFormat !== 'undefined') {
-
-                    const trackName = queryObject.trackId + '.' + queryObject.trackFormat
-
-                    if (queryObject.serverDirectory === undefined) {
-                        queryObject.serverDirectory = './downloads'
+                    if (error) {
+                        // fail, send the error to the client
+                        respond(response, 500, 'application/json', JSON.stringify({ error: String(error) }))
+                        return
                     }
 
-                    const trackPath = queryObject.serverDirectory + '/' + trackName
-                    const fileStat = statSync(trackPath)
-                    let mimeType
+                    // success, send the track peaks to the client
+                    respond(response, 200, 'application/json', JSON.stringify({ peaks }))
 
-                    switch (queryObject.trackFormat) {
-                        case 'ogg':
-                            mimeType = 'audio/ogg'
-                            break
-                        case 'mp3':
-                            mimeType = 'audio/mpeg'
-                            break
-                    }
-
-                    response.writeHead(200, { 'Content-Type': mimeType, 'Content-Length': fileStat.size })
-
-                    const readStream = createReadStream(trackPath)
-
-                    readStream.pipe(response)
-
-                }
+                })
 
                 break
             default:
-                response.writeHead(404, { 'Content-Type': 'text/html' })
-                response.write('page not found')
-                response.end()
+                respond(response, 404, 'text/html', 'page not found')
 
         }
-    }
 
-})
+    })
 
-server.listen(serverPort, serverIp, function () {
-    console.log('server is listening, ip: ' + serverIp + ', port: ' + serverPort)
-})
+}
+
+export { createWaveformServer }

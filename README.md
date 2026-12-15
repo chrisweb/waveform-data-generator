@@ -59,6 +59,7 @@ note: the demo file 868276.ogg that can be found in the `/demo` folder, is a son
 * then put the following URL into your browsers address bar:
 `http://127.0.0.1:35000/getwavedata?service=jamendo&trackId=868276`
 * this will download the song into the `/downloads` folder and then print a json representation of the peak values on screen
+* to see the peaks drawn as a waveform while the song plays, check out the [simple-waveform example](https://github.com/chrisweb/waveform-visualizer/tree/main/examples/simple-waveform) of the [waveform-visualizer](https://github.com/chrisweb/waveform-visualizer) (it runs its own server, which by default also uses port 35000, so stop this server first or start one of them with a different `PORT`)
 * Note: currently there only two options, the first one is to use local files and the second one will download songs from [jamendo.com](https://www.jamendo.com/start), you are welcome to fork this project if you want to add another serive (source for songs) and then create a PR on github so that it can get reviewed and hopefully included into this project
 
 ### web interface Options (Parameters)

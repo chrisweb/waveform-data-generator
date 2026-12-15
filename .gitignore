@@ -7,3 +7,5 @@ logs
 
 # rollup-plugin-typescript2
 .rpt2_cache
+# test coverage
+coverage
