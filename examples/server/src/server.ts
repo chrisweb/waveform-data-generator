@@ -1,0 +1,105 @@
+import { stat, readFile } from 'node:fs/promises'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { join } from 'node:path'
+import { marked } from 'marked'
+import { generatePeaks, InvalidInputError, WaveformError, type AudioInput, type ChannelMode, type PeaksMethod, type PeaksOptions } from 'waveform-data-generator'
+import { builtinDecoder } from 'waveform-data-generator/builtin'
+import { ffmpegDecoder } from 'waveform-data-generator/ffmpeg'
+
+export interface PeaksServerOptions {
+    /** The directory GET /peaks?file= reads from. */
+    audioDirectory: string
+}
+
+// WAV and MP3 in-process, every other format with ffmpeg
+const decoders = [builtinDecoder(), ffmpegDecoder()]
+
+// a plain file name: no path, and not a hidden file
+const fileNamePattern = /^\w[\w .-]*$/
+
+function send(response: ServerResponse, status: number, contentType: string, body: string): void {
+    response.writeHead(status, { 'Content-Type': contentType })
+    response.end(body)
+}
+
+function sendError(response: ServerResponse, status: number, code: string, message: string): void {
+    send(response, status, 'application/json', JSON.stringify({ error: { code, message } }))
+}
+
+function statusOf(error: WaveformError): number {
+    switch (error.code) {
+        case 'ERR_INVALID_OPTION':
+        case 'ERR_INVALID_INPUT':
+        case 'ERR_UNSUPPORTED_FORMAT':
+            return 400
+        case 'ERR_NO_AUDIO':
+        case 'ERR_NOT_ENOUGH_SAMPLES':
+            return 422
+        default:
+            return 500
+    }
+}
+
+/** The options of the query, generatePeaks checks their values. */
+function peaksOptions(url: URL): PeaksOptions {
+    const peaks = url.searchParams.get('peaks')
+    const method = url.searchParams.get('method')
+    const channels = url.searchParams.get('channels')
+    return {
+        ...(peaks === null ? {} : { peaks: Number(peaks) }),
+        ...(method === null ? {} : { method: method as PeaksMethod }),
+        ...(channels === null ? {} : { channels: channels as ChannelMode }),
+    }
+}
+
+async function isFile(path: string): Promise<boolean> {
+    try {
+        return (await stat(path)).isFile()
+    } catch {
+        return false
+    }
+}
+
+async function handle(request: IncomingMessage, response: ServerResponse, options: PeaksServerOptions): Promise<void> {
+    const url = new URL(request.url ?? '/', 'http://localhost')
+    if (request.method === 'GET' && url.pathname === '/') {
+        const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8')
+        send(response, 200, 'text/html; charset=utf-8', await marked.parse(readme))
+        return
+    }
+    if (url.pathname !== '/peaks' || (request.method !== 'GET' && request.method !== 'POST')) {
+        sendError(response, 404, 'ERR_NOT_FOUND', 'there is nothing here, see the endpoints on the home page')
+        return
+    }
+    let input: AudioInput
+    if (request.method === 'GET') {
+        const name = url.searchParams.get('file') ?? ''
+        if (!fileNamePattern.test(name)) {
+            throw new InvalidInputError('file has to be the name of a file of the audio directory, without a path')
+        }
+        const path = join(options.audioDirectory, name)
+        if (!(await isFile(path))) {
+            sendError(response, 404, 'ERR_NOT_FOUND', `there is no file ${name} in the audio directory`)
+            return
+        }
+        input = path
+    } else {
+        // the body of the request, a stream of bytes
+        input = request
+    }
+    const result = await generatePeaks(input, { ...peaksOptions(url), decoder: decoders })
+    send(response, 200, 'application/json', JSON.stringify(result))
+}
+
+/** An HTTP server that returns the peaks of audio files. */
+export function createPeaksServer(options: PeaksServerOptions): Server {
+    return createServer((request, response) => {
+        handle(request, response, options).catch((error: unknown) => {
+            if (error instanceof WaveformError) {
+                sendError(response, statusOf(error), error.code, error.message)
+            } else {
+                sendError(response, 500, 'ERR_INTERNAL', String(error))
+            }
+        })
+    })
+}
