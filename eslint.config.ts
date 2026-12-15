@@ -1,13 +1,18 @@
 import eslintPlugin from '@eslint/js'
 import { defineConfig, globalIgnores } from 'eslint/config'
+import { configs as tseslintConfigs } from 'typescript-eslint'
 import stylisticPlugin from '@stylistic/eslint-plugin'
 
 export default defineConfig(
     globalIgnores([
         'coverage/',
-        'downloads/',
+        'dist/',
+        '.test-build/',
+        '.superpowers/',
         // local plans and design documents, not part of the project
         'plans/',
+        'demo/',
+        '**/node_modules/',
     ]),
     {
         name: 'custom/linter-options',
@@ -18,21 +23,34 @@ export default defineConfig(
     },
     {
         name: 'custom/eslint/recommended',
-        files: ['**/*.js'],
+        files: ['**/*.ts', '**/*.js'],
         ...eslintPlugin.configs.recommended,
     },
     {
-        // all the code runs in node.js
-        name: 'custom/node',
+        name: 'custom/typescript-eslint/recommended',
+        files: ['**/*.ts'],
+        extends: [
+            ...tseslintConfigs.strictTypeChecked,
+            ...tseslintConfigs.stylisticTypeChecked,
+        ],
+        languageOptions: {
+            parserOptions: {
+                projectService: true,
+                tsconfigRootDir: import.meta.dirname,
+                warnOnUnsupportedTypeScriptVersion: true,
+            },
+        },
+    },
+    {
+        // plain javascript files, like the plugin the cli tests load
+        name: 'custom/javascript',
         files: ['**/*.js'],
         languageOptions: {
             globals: {
                 Buffer: 'readonly',
                 console: 'readonly',
                 process: 'readonly',
-                setImmediate: 'readonly',
                 URL: 'readonly',
-                URLSearchParams: 'readonly',
             },
         },
         rules: {
@@ -43,17 +61,18 @@ export default defineConfig(
     },
     {
         name: 'custom/stylistic/recommended',
-        files: ['**/*.js'],
+        files: ['**/*.ts', '**/*.js'],
         plugins: {
             '@stylistic': stylisticPlugin,
         },
         rules: {
-            // this removes all legacy rules from eslint
+            // this removes all legacy rules from eslint and typescript-eslint
             ...stylisticPlugin.configs['disable-legacy'].rules,
             // this adds the recommended rules from stylistic
-            ...stylisticPlugin.configs['recommended'].rules,
+            ...stylisticPlugin.configs.recommended.rules,
             // custom rules
             '@stylistic/indent': ['warn', 4],
+            '@stylistic/indent-binary-ops': ['warn', 4],
             '@stylistic/quotes': ['warn', 'single', { avoidEscape: true, allowTemplateLiterals: 'always' }],
             '@stylistic/semi': ['warn', 'never'],
             '@stylistic/eol-last': 'off',

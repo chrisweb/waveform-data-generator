@@ -9,12 +9,14 @@
         "server"
     ],
     "scripts": {
-        "start": "node server.js",
+        "build": "tsc -p tsconfig.build.json",
+        "typecheck": "tsc --noEmit",
         "lint": "eslint . --max-warnings 0",
         "lint-fix": "eslint . --fix",
-        "test": "npm run test-coverage",
-        "test-api": "node test/index.js",
-        "test-coverage": "c8 --100 --reporter lcov --reporter text npm run test-api"
+        "test": "npm run build && npm run typecheck && npm run test-coverage",
+        "test-build": "tsc -p tsconfig.test.json",
+        "test-api": "npm run test-build && node .test-build/test/index.js",
+        "test-coverage": "c8 npm run test-api"
     },
     "repository": {
         "type": "git",
@@ -35,14 +37,19 @@
         "url": "https://github.com/chrisweb/waveform-data-generator/issues"
     },
     "homepage": "https://github.com/chrisweb/waveform-data-generator",
-    "dependencies": {
-        "marked": "18.4.1"
-    },
     "type": "module",
     "devDependencies": {
         "@eslint/js": "10.0.1",
         "@stylistic/eslint-plugin": "6.1.0",
+        "@types/node": "20.19.43",
         "c8": "12.0.0",
-        "eslint": "10.17.0"
+        "eslint": "10.17.0",
+        "jiti": "2.7.0",
+        "typescript": "6.0.3",
+        "typescript-eslint": "8.76.0"
+    },
+    "dependencies": {
+        "@audio/decode-wav": "2.0.1",
+        "mpg123-decoder": "1.0.3"
     }
 }

@@ -1,0 +1,3 @@
+// the single entry point of the tests: node.js 20's test runner has no glob
+// support, so every test file gets imported here
+import './errors.test.js'
