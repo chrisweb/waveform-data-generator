@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DownloadFailedError, InvalidInputError } from './errors.js'
+import { DownloadFailedError, InvalidArgumentError, InvalidInputError, ReadFailedError } from './errors.js'
 import type { AudioInput, EncodedAudio } from './types.js'
 
 // bytes in memory get passed on in slices (no copies), so that decoders
@@ -19,8 +19,8 @@ function isAsyncIterable(input: unknown): input is AsyncIterable<Uint8Array> {
     return typeof input === 'object' && input !== null && Symbol.asyncIterator in input
 }
 
-function cannotBeRead(path: string, error: unknown): InvalidInputError {
-    return new InvalidInputError(`the file ${path} can not be read (${String((error as NodeJS.ErrnoException).code)})`, { cause: error })
+function cannotBeRead(path: string, error: unknown): ReadFailedError {
+    return new ReadFailedError(`the file ${path} can not be read (${String((error as NodeJS.ErrnoException).code)})`, { cause: error })
 }
 
 async function openFile(filePath: string, signal: AbortSignal | undefined): Promise<EncodedAudio> {
@@ -101,7 +101,7 @@ export async function openInput(input: AudioInput, signal?: AbortSignal): Promis
     if (isAsyncIterable(input)) {
         return { bytes: input }
     }
-    throw new InvalidInputError('the input has to be a file path, a URL, bytes, a Blob or a stream of bytes')
+    throw new InvalidArgumentError('input', 'the input has to be a file path, a URL, bytes, a Blob or a stream of bytes')
 }
 
 /**

@@ -8,7 +8,7 @@ import test, { mock } from 'node:test'
 import { builtinDecoder } from '../src/decoders/builtin.js'
 import { ffmpegDecoder } from '../src/decoders/ffmpeg.js'
 import { appendTail, formatExitCode } from '../src/decoders/ffmpeg-output.js'
-import { DecodeFailedError, DecoderUnavailableError, InvalidInputError, InvalidOptionError, NoAudioError, NotEnoughSamplesError } from '../src/errors.js'
+import { DecodeFailedError, DecoderUnavailableError, InvalidOptionError, NoAudioError, NotEnoughSamplesError, ReadFailedError } from '../src/errors.js'
 import { generatePeaks } from '../src/generate.js'
 import { openInput } from '../src/input.js'
 import type { DecoderPlugin } from '../src/types.js'
@@ -176,7 +176,7 @@ async function* breaksOff(bytes: Uint8Array, after: number): AsyncGenerator<Uint
 
 await test('ffmpeg: a download that breaks off fails, instead of giving the peaks of the part that arrived', async () => {
     await assert.rejects(generatePeaks(breaksOff(demoBytes, 1_000_000), { decoder }), (error: unknown) => {
-        assert.ok(error instanceof InvalidInputError)
+        assert.ok(error instanceof ReadFailedError)
         assert.equal((error.cause as Error).message, 'connection lost')
         return true
     })
@@ -203,7 +203,7 @@ await test('ffmpeg: an mp4 download that breaks off leaves no temporary file', a
         const m4a = new Uint8Array(await readFile(m4aPath))
         const before = await temporaryEntries()
         await assert.rejects(generatePeaks(breaksOff(m4a, 20_000), { decoder }), (error: unknown) => {
-            assert.ok(error instanceof InvalidInputError)
+            assert.ok(error instanceof ReadFailedError)
             assert.equal((error.cause as Error).message, 'connection lost')
             return true
         })

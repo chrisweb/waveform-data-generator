@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { mock } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { DownloadFailedError, InvalidInputError } from '../src/errors.js'
+import { DownloadFailedError, InvalidArgumentError, InvalidInputError, ReadFailedError } from '../src/errors.js'
 import { openInput, peek } from '../src/input.js'
 import type { AudioInput } from '../src/types.js'
 import { chunksOf, collect, createWav, mockFetch } from './helpers.js'
@@ -60,8 +60,12 @@ await test('input: bytes, buffers, blobs and streams get read as they are, witho
     }
 })
 
-await test('input: a missing file is an InvalidInputError', async () => {
-    await assert.rejects(openInput(join(directory, 'missing.wav')), InvalidInputError)
+await test('input: a missing file is an InvalidInputError, the input\'s fault', async () => {
+    await assert.rejects(openInput(join(directory, 'missing.wav')), (error: unknown) => {
+        assert.ok(error instanceof InvalidInputError)
+        assert.equal(error.fault, 'input')
+        return true
+    })
 })
 
 await test('input: a directory is an InvalidInputError', async () => {
@@ -104,9 +108,15 @@ await test('input: other URL protocols are an InvalidInputError', async () => {
     await assert.rejects(openInput(new URL('ftp://example.com/track.wav')), InvalidInputError)
 })
 
-await test('input: anything else is an InvalidInputError', async () => {
-    await assert.rejects(openInput(42 as unknown as AudioInput), InvalidInputError)
-    await assert.rejects(openInput({} as unknown as AudioInput), InvalidInputError)
+await test('input: anything else is an InvalidArgumentError, a bug of the calling code', async () => {
+    for (const input of [42, {}]) {
+        await assert.rejects(openInput(input as unknown as AudioInput), (error: unknown) => {
+            assert.ok(error instanceof InvalidArgumentError)
+            assert.equal(error.argument, 'input')
+            assert.equal(error.fault, 'bug')
+            return true
+        })
+    }
 })
 
 await test('input: an aborted signal rejects with its reason and downloads nothing', async () => {
@@ -189,12 +199,13 @@ await test('input: a failed download (the network) is a DownloadFailedError with
     }
 })
 
-await test('input: a file that can not be read says why, not that it does not exist', async () => {
+await test('input: a file that can not be read is a ReadFailedError that says why, not that it does not exist', async () => {
     const statMock = mock.method(fsPromises, 'stat', () => Promise.reject(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })))
     syncBuiltinESMExports()
     try {
         await assert.rejects(openInput(filePath), (error: unknown) => {
-            assert.ok(error instanceof InvalidInputError)
+            assert.ok(error instanceof ReadFailedError)
+            assert.equal(error.fault, 'environment')
             assert.match(error.message, /can not be read \(EACCES\)/)
             assert.doesNotMatch(error.message, /does not exist/)
             return true
@@ -217,7 +228,8 @@ await test('input: a file without read permission says why', { skip: process.pla
             await chmod(path, 0)
         }
         await assert.rejects(openInput(path), (error: unknown) => {
-            assert.ok(error instanceof InvalidInputError)
+            assert.ok(error instanceof ReadFailedError)
+            assert.equal(error.fault, 'environment')
             assert.match(error.message, /can not be read \((EACCES|EPERM)\)/)
             return true
         })

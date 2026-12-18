@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DownloadFailedError, InvalidInputError } from './errors.js';
+import { DownloadFailedError, InvalidArgumentError, InvalidInputError, ReadFailedError } from './errors.js';
 // bytes in memory get passed on in slices (no copies), so that decoders
 // process them chunk by chunk like any other stream
 const sliceSize = 64 * 1024;
@@ -15,7 +15,7 @@ function isAsyncIterable(input) {
     return typeof input === 'object' && input !== null && Symbol.asyncIterator in input;
 }
 function cannotBeRead(path, error) {
-    return new InvalidInputError(`the file ${path} can not be read (${String(error.code)})`, { cause: error });
+    return new ReadFailedError(`the file ${path} can not be read (${String(error.code)})`, { cause: error });
 }
 async function openFile(filePath, signal) {
     const path = resolve(filePath);
@@ -96,7 +96,7 @@ export async function openInput(input, signal) {
     if (isAsyncIterable(input)) {
         return { bytes: input };
     }
-    throw new InvalidInputError('the input has to be a file path, a URL, bytes, a Blob or a stream of bytes');
+    throw new InvalidArgumentError('input', 'the input has to be a file path, a URL, bytes, a Blob or a stream of bytes');
 }
 /**
  * Reads the first bytes of a stream without losing them: the returned stream

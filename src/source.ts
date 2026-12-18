@@ -1,9 +1,9 @@
-import { InvalidInputError } from './errors.js'
+import { InvalidArgumentError, ReadFailedError } from './errors.js'
 
 /**
  * Wraps the bytes of the input, so that every source behaves the same:
  * aborting stops waiting for a source that stopped sending, errors of the
- * source become an InvalidInputError, chunks have to be bytes, and closing
+ * source become a ReadFailedError, chunks have to be bytes, and closing
  * the wrapper releases the source (a file, a download, a stream).
  */
 export async function* guardSource(bytes: AsyncIterable<Uint8Array>, signal: AbortSignal | undefined): AsyncGenerator<Uint8Array> {
@@ -33,13 +33,13 @@ export async function* guardSource(bytes: AsyncIterable<Uint8Array>, signal: Abo
                 if (signal?.aborted === true) {
                     throw error
                 }
-                throw new InvalidInputError('reading the input failed', { cause: error })
+                throw new ReadFailedError('reading the input failed', { cause: error })
             }
             if (result.done === true) {
                 return
             }
             if (!(result.value instanceof Uint8Array)) {
-                throw new InvalidInputError(`the input has to be a stream of bytes (Uint8Array), it gave a ${typeof result.value}`)
+                throw new InvalidArgumentError('input', `the input has to be a stream of bytes (Uint8Array), it gave a ${typeof result.value}`)
             }
             yield result.value
         }

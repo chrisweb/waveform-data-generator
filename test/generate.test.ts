@@ -10,9 +10,10 @@ import { builtinDecoder } from '../src/decoders/builtin.js'
 import { ffmpegDecoder } from '../src/decoders/ffmpeg.js'
 import {
     DecodeFailedError,
-    InvalidInputError,
+    InvalidArgumentError,
     InvalidOptionError,
     NoAudioError,
+    ReadFailedError,
     UnsupportedFormatError,
 } from '../src/errors.js'
 import { generatePeaks } from '../src/generate.js'
@@ -282,7 +283,7 @@ await test('generate: a timeout stops decoding audio that is in memory', async (
     await assert.rejects(generatePeaks(demoBytes, { decoder: builtinDecoder(), signal: AbortSignal.timeout(100) }), { name: 'TimeoutError' })
 })
 
-await test('generate: errors while reading the input are an InvalidInputError', async () => {
+await test('generate: errors while reading the input are a ReadFailedError, chunks that are no bytes an InvalidArgumentError', async () => {
     const cause = new Error('the disk is gone')
     // eslint-disable-next-line require-yield
     const failing = async function* (): AsyncGenerator<Uint8Array> {
@@ -290,14 +291,19 @@ await test('generate: errors while reading the input are an InvalidInputError', 
         throw cause
     }
     await assert.rejects(generatePeaks(failing(), { decoder: fakeDecoder('wav', ['wav'], [steps]) }), (error: unknown) => {
-        assert.ok(error instanceof InvalidInputError)
+        assert.ok(error instanceof ReadFailedError)
+        assert.equal(error.fault, 'environment')
         assert.equal(error.cause, cause)
         return true
     })
     const text = async function* (): AsyncGenerator<string> {
         yield await Promise.resolve('RIFF....WAVE')
     }
-    await assert.rejects(generatePeaks(text() as unknown as AsyncIterable<Uint8Array>, { decoder: fakeDecoder('wav', ['wav'], [steps]) }), InvalidInputError)
+    await assert.rejects(generatePeaks(text() as unknown as AsyncIterable<Uint8Array>, { decoder: fakeDecoder('wav', ['wav'], [steps]) }), (error: unknown) => {
+        assert.ok(error instanceof InvalidArgumentError)
+        assert.equal(error.argument, 'input')
+        return true
+    })
 })
 
 await test('generate: a decoder whose canDecode fails is a DecodeFailedError', async () => {
