@@ -113,18 +113,26 @@ const result = computePeaks({ channelData: [left, right], sampleRate: 44100 }, {
 
 ### Errors
 
-Every error is a `WaveformError` with a `code`:
+Every error is a `WaveformError` with a `code`, what went wrong, and a `fault`, whose problem it is:
 
-| Code | Class | When |
-| --- | --- | --- |
-| `ERR_INVALID_OPTION` | `InvalidOptionError` | an option has an invalid value, `option` names it |
-| `ERR_INVALID_INPUT` | `InvalidInputError` | the input can not be read: a file that does not exist or that can not be read (the message says why, for example `EACCES`), a stream that fails or that does not give bytes |
-| `ERR_DOWNLOAD_FAILED` | `DownloadFailedError` | the download of a URL failed, see `url`; `status` is the error status of the server, or undefined when there was no response (the network, see `cause`) |
-| `ERR_UNSUPPORTED_FORMAT` | `UnsupportedFormatError` | none of the decoders can decode the format, see `format` and `decoders` |
-| `ERR_DECODER_UNAVAILABLE` | `DecoderUnavailableError` | a decoder can not run, for example ffmpeg is not installed |
-| `ERR_DECODE_FAILED` | `DecodeFailedError` | decoding failed, for example a damaged file; the message includes the explanation of ffmpeg |
-| `ERR_NO_AUDIO` | `NoAudioError` | the input is empty, has no samples, or has no audio stream (an image, a video without sound) |
-| `ERR_NOT_ENOUGH_SAMPLES` | `NotEnoughSamplesError` | the audio has fewer samples than the number of peaks requested |
+- `input`: the audio, or the values given to the call. Tell the user what is wrong; the same input fails again.
+- `environment`: something outside the call: ffmpeg is missing or was stopped, a file can not be read, the disk, the network, the server of a download. Try again later, or alert whoever runs it.
+- `bug`: code: the calling code passed something of the wrong type, a decoder plugin broke its contract, or a bug in this package. Report it; trying again does not help.
+
+| Code | Class | Fault | When |
+| --- | --- | --- | --- |
+| `ERR_INVALID_ARGUMENT` | `InvalidArgumentError` | bug | an argument has the wrong type: the input is no path, URL, bytes, Blob or stream, a stream gives something other than bytes, `decoder` is missing or no decoder plugin, the decoded audio given to `computePeaks` is malformed; `argument` names it |
+| `ERR_INVALID_OPTION` | `InvalidOptionError` | input | an option has an invalid value, `option` names it |
+| `ERR_INVALID_INPUT` | `InvalidInputError` | input | a file that does not exist, a path that is no file, a URL protocol other than `file:`, `http:` and `https:` |
+| `ERR_READ_FAILED` | `ReadFailedError` | environment | reading the input failed: a file that can not be read (the message says why, for example `EACCES`), a stream that fails; see `cause` |
+| `ERR_DOWNLOAD_FAILED` | `DownloadFailedError` | input for a 4xx status except 408 and 429, else environment | the download of a URL failed, see `url`; `status` is the error status of the server, or undefined when there was no response (the network, see `cause`) |
+| `ERR_UNSUPPORTED_FORMAT` | `UnsupportedFormatError` | input | none of the decoders can decode the format, see `format` and `decoders` |
+| `ERR_DECODE_FAILED` | `DecodeFailedError` | input | the audio data is damaged or not valid, `decoder` names the decoder; the message includes the explanation of ffmpeg |
+| `ERR_NO_AUDIO` | `NoAudioError` | input | the input is empty, has no samples, or has no audio stream (an image, a video without sound) |
+| `ERR_NOT_ENOUGH_SAMPLES` | `NotEnoughSamplesError` | input | the audio has fewer samples than the number of peaks requested |
+| `ERR_DECODER_UNAVAILABLE` | `DecoderUnavailableError` | environment | a decoder can not do its work: ffmpeg is missing or can not start, was stopped by a signal, gives output that is no audio (`ffmpegPath` is not ffmpeg), or the temporary file of an MP4 can not be written |
+| `ERR_DECODER_BUG` | `DecoderBugError` | bug | a decoder broke the plugin contract: it threw an error that is not one of this package, or gave decoded audio of the wrong shape; see `cause` |
+| `ERR_INTERNAL` | `InternalError` | bug | an unexpected error of this package, please [report it](https://github.com/chrisweb/waveform-data-generator/issues); see `cause` |
 
 ```js
 import { generatePeaks, WaveformError } from 'waveform-data-generator'
@@ -132,11 +140,25 @@ import { generatePeaks, WaveformError } from 'waveform-data-generator'
 try {
     await generatePeaks('song.mp3', { decoder })
 } catch (error) {
-    if (error instanceof WaveformError && error.code === 'ERR_DECODER_UNAVAILABLE') {
-        // ffmpeg is missing
+    if (!(error instanceof WaveformError)) {
+        // an abort: the reason of the AbortSignal
+        throw error
+    }
+    switch (error.fault) {
+        case 'input':
+            // tell the user, error.message says what is wrong
+            break
+        case 'environment':
+            // try again later, or alert whoever runs it
+            break
+        case 'bug':
+            // report it, with error.cause
+            break
     }
 }
 ```
+
+`instanceof WaveformError` recognizes the errors of every copy of this package, also those of a plugin that brings its own copy: tell them apart by `code` and `fault`, the `instanceof` of a subclass only recognizes the errors of its own copy. After an abort, `generatePeaks` rejects with the reason of the signal, not with a `WaveformError`. The `code` and the `fault` are plain fields, they stay when an error gets turned into JSON.
 
 ## Command line
 
@@ -162,7 +184,7 @@ waveform-data-generator <file | URL | -> [options]
   --version               the version
 ```
 
-The output goes to stdout: JSON (`{"peaks":[...],"duration":272.9,"sampleRate":44100,"channelCount":2}`), or with `--format text` the peaks separated by commas, one line per channel. The exit code is 0 on success, 1 when the peaks could not be computed (the error code and message go to stderr), and 2 for invalid usage.
+The output goes to stdout: JSON (`{"peaks":[...],"duration":272.9,"sampleRate":44100,"channelCount":2}`), or with `--format text` the peaks separated by commas, one line per channel. The exit code is 0 on success, 1 for a problem of the input (a missing, damaged or unsupported file), 2 for invalid usage, 3 for a problem of the environment (ffmpeg, permissions, the network: fixing the setup or retrying may help) and 4 for a bug (in a plugin or in waveform-data-generator); the error code and message go to stderr.
 
 The 7 positional parameters of version 1 (`node cli ./downloads 868276 ogg 200 local json false`) still work for local files, with a deprecation warning.
 
@@ -188,11 +210,26 @@ const myDecoder = {
 await generatePeaks('song.ogg', { decoder: [myDecoder, ffmpegDecoder()] })
 ```
 
+A plugin states the cause of a problem by throwing the error of this package that names it, for example `DecodeFailedError` for damaged data, `NoAudioError`, `UnsupportedFormatError` when it finds out only while decoding that it can not handle the audio, or `DecoderUnavailableError` when it can not run (a missing binary, a service that is down). These reach the caller unchanged, with their fault. Anything else a plugin throws is reported as a `DecoderBugError`, and so is decoded audio of the wrong shape. A plugin package declares `waveform-data-generator` as a peer dependency, so that the app and the plugin share one copy of it.
+
 The command line loads plugins with `--plugin <package>`: the default export of the package has to be a decoder plugin, or a function that returns one. It gets found from the current directory: a package with `exports` (or a file of it, like `some-package/decoder`) the way `import` finds it, with the conditions `import`, `node` and `default`; any other package, a file (also without extension) or a directory the way `require.resolve` finds it.
 
 ## Example server
 
 [examples/server](examples/server) is an HTTP server that returns the peaks of audio files, a standalone example of how to use the library, it is not part of the npm package.
+
+## Changes since 2.0.0-beta.1
+
+2.0.0-beta.2 reworked the errors (#10), every error has a `fault`:
+
+- new codes: `ERR_INVALID_ARGUMENT`, `ERR_READ_FAILED`, `ERR_DECODER_BUG`, `ERR_INTERNAL`
+- `ERR_INVALID_INPUT` is only a missing file, a path that is no file, or an unsupported URL protocol: an input of the wrong type is an `ERR_INVALID_ARGUMENT`, a file that can not be read or a stream that fails an `ERR_READ_FAILED`
+- `ERR_DECODE_FAILED` is only damaged or invalid audio: ffmpeg stopped by a signal, a program that is not ffmpeg, and a temporary file that can not be written are an `ERR_DECODER_UNAVAILABLE`, any other error a decoder plugin throws is an `ERR_DECODER_BUG`
+- a missing or invalid `decoder` is an `InvalidArgumentError`, it was an `InvalidOptionError`
+- decoded audio of the wrong shape is an `ERR_INVALID_ARGUMENT` given to `computePeaks`, an `ERR_DECODER_BUG` from a decoder; samples that are not numbers from a decoder are an `ERR_DECODE_FAILED`
+- the constructor of `WaveformError` takes the fault after the code
+- the command line exits with 3 for problems of the environment and 4 for bugs, it exited with 1
+- the example server answers 415 for an unsupported format and 503 for problems of the environment, its errors have the fault
 
 ## Migrating from version 1
 
