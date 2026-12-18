@@ -67,6 +67,15 @@ await test('generate: a missing or empty list of decoders is an InvalidArgumentE
     }
 })
 
+await test('generate: a signal that is no AbortSignal is an InvalidArgumentError', async () => {
+    // a common mistake: the controller instead of its signal
+    await assert.rejects(generatePeaks(wavBytes, { decoder: fakeDecoder('wav', ['wav'], [steps]), signal: new AbortController() as unknown as AbortSignal }), (error: unknown) => {
+        assert.ok(error instanceof InvalidArgumentError)
+        assert.equal(error.argument, 'signal')
+        return true
+    })
+})
+
 await test('generate: invalid options get reported before the input gets read', async () => {
     const decoder = fakeDecoder('wav', ['wav'], [steps])
     await assert.rejects(generatePeaks(join(directory, 'missing.wav'), { decoder, peaks: 0 }), InvalidOptionError)
@@ -359,13 +368,22 @@ await test('generate: random bytes behind an id3 tag are a DecodeFailedError of 
 })
 
 await test('generate: a decoder that yields audio of the wrong shape is a DecoderBugError, not the input', async () => {
-    const wrongShape = fakeDecoder('wrong shape', ['wav'], [{ channelData: [Float32Array.from([0.1, 0.2]), Float32Array.from([0.1])], sampleRate: 2 }])
-    await assert.rejects(generatePeaks(wavBytes, { decoder: wrongShape, peaks: 1 }), (error: unknown) => {
-        assert.ok(error instanceof DecoderBugError)
-        assert.equal(error.decoder, 'wrong shape')
-        assert.equal(error.fault, 'bug')
-        return true
-    })
+    const wrongShapes = [
+        { channelData: [Float32Array.from([0.1, 0.2]), Float32Array.from([0.1])], sampleRate: 2 },
+        // one channel instead of a list of channels
+        { channelData: Float32Array.from([0.1, 0.2]), sampleRate: 2 },
+        { channelData: [null], sampleRate: 2 },
+        null,
+    ]
+    for (const chunk of wrongShapes) {
+        const wrongShape = fakeDecoder('wrong shape', ['wav'], [chunk as unknown as DecodedChunk])
+        await assert.rejects(generatePeaks(wavBytes, { decoder: wrongShape, peaks: 1 }), (error: unknown) => {
+            assert.ok(error instanceof DecoderBugError, String(error))
+            assert.equal(error.decoder, 'wrong shape')
+            assert.equal(error.fault, 'bug')
+            return true
+        })
+    }
 })
 
 await test('generate: samples that are not numbers from a decoder are a DecodeFailedError, damaged audio', async () => {

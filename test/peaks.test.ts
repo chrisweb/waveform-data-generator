@@ -132,8 +132,20 @@ await test('peaks: decoded audio of the wrong shape is a problem of who gave it,
     assert.throws(() => {
         channelCount.add({ channelData: [f32(0.1, 0.2), f32(0.1, 0.2)], sampleRate: 2 })
     }, isAudioArgument)
-    for (const audio of [{ channelData: [f32(0.1, 0.2), f32(0.1)], sampleRate: 2 }, { channelData: [], sampleRate: 2 }, { channelData: [f32(0.1)], sampleRate: 0 }]) {
-        assert.throws(() => computePeaks(audio, { peaks: 1 }), isAudioArgument)
+    const wrongShapes: unknown[] = [
+        { channelData: [f32(0.1, 0.2), f32(0.1)], sampleRate: 2 },
+        { channelData: [], sampleRate: 2 },
+        { channelData: [f32(0.1)], sampleRate: 0 },
+        // one channel instead of a list of channels
+        { channelData: f32(0.1, 0.2), sampleRate: 2 },
+        { channelData: [null], sampleRate: 2 },
+        // an AudioBuffer of the Web Audio API, not decoded audio of this package
+        { getChannelData: () => f32(0.1), numberOfChannels: 1, sampleRate: 2 },
+        {},
+        null,
+    ]
+    for (const audio of wrongShapes) {
+        assert.throws(() => computePeaks(audio as DecodedAudio, { peaks: 1 }), isAudioArgument)
     }
 })
 

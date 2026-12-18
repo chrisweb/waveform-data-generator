@@ -121,9 +121,9 @@ Every error is a `WaveformError` with a `code`, what went wrong, and a `fault`, 
 
 | Code | Class | Fault | When |
 | --- | --- | --- | --- |
-| `ERR_INVALID_ARGUMENT` | `InvalidArgumentError` | bug | an argument has the wrong type: the input is no path, URL, bytes, Blob or stream, a stream gives something other than bytes, `decoder` is missing or no decoder plugin, the decoded audio given to `computePeaks` is malformed; `argument` names it |
+| `ERR_INVALID_ARGUMENT` | `InvalidArgumentError` | bug | an argument has the wrong type: the input is no path, URL, bytes, Blob or stream, a stream gives something other than bytes, `decoder` is missing or no decoder plugin, `signal` is no `AbortSignal`, the decoded audio given to `computePeaks` is malformed; `argument` names it |
 | `ERR_INVALID_OPTION` | `InvalidOptionError` | input | an option has an invalid value, `option` names it |
-| `ERR_INVALID_INPUT` | `InvalidInputError` | input | a file that does not exist, a path that is no file, a URL protocol other than `file:`, `http:` and `https:` |
+| `ERR_INVALID_INPUT` | `InvalidInputError` | input | a file that does not exist, a path that is no file or can not name one (too long, a loop of links, a NUL character), a `file:` URL that names no file path, a URL protocol other than `file:`, `http:` and `https:` |
 | `ERR_READ_FAILED` | `ReadFailedError` | environment | reading the input failed: a file that can not be read (the message says why, for example `EACCES`), a stream that fails; see `cause` |
 | `ERR_DOWNLOAD_FAILED` | `DownloadFailedError` | input for a 4xx status except 408 and 429, else environment | the download of a URL failed, see `url`; `status` is the error status of the server, or undefined when there was no response (the network, see `cause`) |
 | `ERR_UNSUPPORTED_FORMAT` | `UnsupportedFormatError` | input | none of the decoders can decode the format, see `format` and `decoders` |
@@ -225,7 +225,9 @@ The command line loads plugins with `--plugin <package>`: the default export of 
 - new codes: `ERR_INVALID_ARGUMENT`, `ERR_READ_FAILED`, `ERR_DECODER_BUG`, `ERR_INTERNAL`
 - `ERR_INVALID_INPUT` is only a missing file, a path that is no file, or an unsupported URL protocol: an input of the wrong type is an `ERR_INVALID_ARGUMENT`, a file that can not be read or a stream that fails an `ERR_READ_FAILED`
 - `ERR_DECODE_FAILED` is only damaged or invalid audio: ffmpeg stopped by a signal, a program that is not ffmpeg, and a temporary file that can not be written are an `ERR_DECODER_UNAVAILABLE`, any other error a decoder plugin throws is an `ERR_DECODER_BUG`
-- a missing or invalid `decoder` is an `InvalidArgumentError`, it was an `InvalidOptionError`
+- a missing or invalid `decoder` is an `InvalidArgumentError`, it was an `InvalidOptionError`; a `signal` that is no `AbortSignal` is an `InvalidArgumentError` too, an empty `ffmpegPath` an `InvalidOptionError`
+- a path that can not name a file (too long, a loop of links, a NUL character) and a `file:` URL that names no file path are an `ERR_INVALID_INPUT`
+- an unexpected error of `computePeaks` is an `ERR_INTERNAL`, it escaped as it was
 - decoded audio of the wrong shape is an `ERR_INVALID_ARGUMENT` given to `computePeaks`, an `ERR_DECODER_BUG` from a decoder; samples that are not numbers from a decoder are an `ERR_DECODE_FAILED`
 - the constructor of `WaveformError` takes the fault after the code
 - the command line exits with 3 for problems of the environment and 4 for bugs, it exited with 1

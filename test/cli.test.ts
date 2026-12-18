@@ -158,6 +158,10 @@ await test('cli: exit codes follow the fault', async () => {
     const invalidOption = await cli([demoTrackPath, '--peaks', '0'])
     assert.equal(invalidOption.code, 2)
     assert.match(invalidOption.stderr, /usage: waveform-data-generator/)
+    // a bug: 4, an error of a plugin that is none of the package
+    const bug = await cli([demoTrackPath, '--plugin', './test/fixtures/throwing-plugin'])
+    assert.equal(bug.code, 4)
+    assert.match(bug.stderr, /^ERR_DECODER_BUG: .*a bug in the plugin/)
     // the environment: 3, ffmpeg is missing
     const originalSpawn = childProcess.spawn
     const spawnMock = mock.method(childProcess, 'spawn', (_command: string, parameters: string[], options: childProcess.SpawnOptions) => originalSpawn('this-program-does-not-exist', parameters, options))

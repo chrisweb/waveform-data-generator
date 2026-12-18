@@ -199,6 +199,35 @@ await test('input: a failed download (the network) is a DownloadFailedError with
     }
 })
 
+await test('input: a path that can not name a file is an InvalidInputError, not the environment', async () => {
+    for (const code of ['ENAMETOOLONG', 'ELOOP']) {
+        const statMock = mock.method(fsPromises, 'stat', () => Promise.reject(Object.assign(new Error(code), { code })))
+        syncBuiltinESMExports()
+        try {
+            await assert.rejects(openInput(filePath), (error: unknown) => {
+                assert.ok(error instanceof InvalidInputError, code)
+                assert.equal(error.fault, 'input')
+                assert.match(error.message, new RegExp(code))
+                return true
+            })
+        } finally {
+            statMock.mock.restore()
+            syncBuiltinESMExports()
+        }
+    }
+    // a NUL character can not be in a path
+    await assert.rejects(openInput(join(directory, 'a\u0000b.wav')), InvalidInputError)
+})
+
+await test('input: a file: URL that names no file path is an InvalidInputError', async () => {
+    // an encoded slash can not be a part of a file name
+    await assert.rejects(openInput(new URL('file:///C:/a%2Fb.mp3')), (error: unknown) => {
+        assert.ok(error instanceof InvalidInputError)
+        assert.equal(error.fault, 'input')
+        return true
+    })
+})
+
 await test('input: a file that can not be read is a ReadFailedError that says why, not that it does not exist', async () => {
     const statMock = mock.method(fsPromises, 'stat', () => Promise.reject(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })))
     syncBuiltinESMExports()

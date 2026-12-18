@@ -14,6 +14,15 @@ async function* slices(bytes) {
 function isAsyncIterable(input) {
     return typeof input === 'object' && input !== null && Symbol.asyncIterator in input;
 }
+/** The path of a file: URL; an encoded slash, or a host on POSIX, name no file path. */
+function filePathOf(url) {
+    try {
+        return fileURLToPath(url);
+    }
+    catch (error) {
+        throw new InvalidInputError(`the URL ${url.href} names no file path`, { cause: error });
+    }
+}
 function cannotBeRead(path, error) {
     return new ReadFailedError(`the file ${path} can not be read (${String(error.code)})`, { cause: error });
 }
@@ -25,6 +34,10 @@ async function openFile(filePath, signal) {
     }
     catch (error) {
         const code = error.code;
+        // the path can not name a file: too long, a loop of links, a NUL character
+        if (code === 'ENAMETOOLONG' || code === 'ELOOP' || code === 'ERR_INVALID_ARG_VALUE') {
+            throw new InvalidInputError(`${path} is no valid file path (${code})`, { cause: error });
+        }
         // ENOTDIR: a part of the path is a file
         if (code !== 'ENOENT' && code !== 'ENOTDIR') {
             throw cannotBeRead(path, error);
@@ -77,7 +90,7 @@ export async function openInput(input, signal) {
     }
     if (input instanceof URL) {
         if (input.protocol === 'file:') {
-            return openFile(fileURLToPath(input), signal);
+            return openFile(filePathOf(input), signal);
         }
         if (input.protocol === 'http:' || input.protocol === 'https:') {
             return download(input, signal);

@@ -19,6 +19,12 @@ import type {
 // enough bytes to see an ID3 tag, which tells how many bytes detectFormat needs
 const startLength = 10
 
+/** What generatePeaks uses of an AbortSignal; a signal of another realm passes too. */
+function isAbortSignal(value: unknown): value is AbortSignal {
+    const candidate = value as Partial<AbortSignal> | null
+    return typeof candidate?.aborted === 'boolean' && typeof candidate.addEventListener === 'function' && typeof candidate.throwIfAborted === 'function'
+}
+
 export function isDecoderPlugin(value: unknown): value is DecoderPlugin {
     const candidate = value as Partial<DecoderPlugin> | null | undefined
     return typeof candidate?.name === 'string' && typeof candidate.canDecode === 'function' && typeof candidate.decode === 'function'
@@ -110,6 +116,10 @@ export async function generatePeaks(input: AudioInput, options: GeneratePeaksOpt
     resolvePeaksOptions(checkedOptions)
     const decoders = resolveDecoders(checkedOptions?.decoder)
     const { signal } = options
+    if (signal !== undefined && !isAbortSignal(signal)) {
+        // a common mistake: the AbortController instead of its signal
+        throw new InvalidArgumentError('signal', 'signal has to be an AbortSignal, like controller.signal or AbortSignal.timeout(ms)')
+    }
     try {
         const encoded = await openInput(input, signal)
         const source = guardSource(encoded.bytes, signal)

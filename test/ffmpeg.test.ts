@@ -62,6 +62,13 @@ await test('ffmpeg: an invalid sample rate is an InvalidOptionError', () => {
     }
 })
 
+await test('ffmpeg: an empty ffmpegPath is an InvalidOptionError, not a bug of the decoder', () => {
+    // like ffmpegPath: process.env.FFMPEG_PATH with an empty variable
+    for (const ffmpegPath of ['', 'ff\u0000mpeg', 42]) {
+        assert.throws(() => ffmpegDecoder({ ffmpegPath: ffmpegPath as string }), (error: unknown) => error instanceof InvalidOptionError && error.option === 'ffmpegPath')
+    }
+})
+
 await test('ffmpeg: decodes an m4a with its index at the end, from a path, bytes and a URL, without leaving temporary files', async () => {
     await withTemporaryDirectory(async (directory) => {
         const m4aPath = join(directory, 'sine.m4a')
@@ -370,5 +377,29 @@ await test('ffmpeg: aborting the decoder used directly while it writes the tempo
             }
         }, { name: 'AbortError' })
         assert.deepEqual(await temporaryEntries(), before)
+    })
+})
+
+await test('ffmpeg: a temporary directory that can not be removed neither loses the peaks nor hides the error', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const m4aPath = join(directory, 'sine.m4a')
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'aac', m4aPath])
+        const m4a = new Uint8Array(await readFile(m4aPath))
+        const before = await temporaryEntries()
+        // windows: a virus scanner holds the file, rm fails after its retries
+        const originalRm = fsPromises.rm
+        const rmMock = mock.method(fsPromises, 'rm', () => Promise.reject(Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' })))
+        syncBuiltinESMExports()
+        try {
+            const result = await generatePeaks(m4a, { decoder, peaks: 10 })
+            assert.equal(result.peaks.length, 10)
+            await assert.rejects(generatePeaks(breaksOff(m4a, 2000), { decoder }), ReadFailedError)
+        } finally {
+            rmMock.mock.restore()
+            syncBuiltinESMExports()
+            for (const entry of (await temporaryEntries()).filter(name => !before.includes(name))) {
+                await originalRm(join(tmpdir(), entry), { recursive: true, force: true })
+            }
+        }
     })
 })

@@ -77,6 +77,15 @@ export function createPeaksAccumulator(options, problems) {
         filled = 0;
     }
     function check(chunk) {
+        // JavaScript callers and plugins can give anything
+        const candidate = chunk;
+        if (typeof candidate !== 'object' || candidate === null || !Array.isArray(candidate.channelData)) {
+            throw problems.shape('decoded audio has to be an object with channelData, a list of channels (Float32Array), and sampleRate');
+        }
+        const channels = candidate.channelData;
+        if (channels.some(channel => typeof channel?.length !== 'number')) {
+            throw problems.shape('every channel has to be a list of samples (Float32Array)');
+        }
         const first = chunk.channelData[0];
         if (first === undefined) {
             throw problems.shape('decoded audio needs at least one channel');

@@ -24,6 +24,13 @@ function ffmpegArguments(input, sampleRate) {
     ];
 }
 /** MP4 files often have their index at the end, ffmpeg has to seek to read them, which a pipe does not allow. */
+/**
+ * Best effort: a directory that can not be removed (on Windows a virus
+ * scanner can hold the file) must neither lose the peaks nor hide the error.
+ */
+async function removeTemporaryDirectory(directory) {
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined);
+}
 async function writeTemporaryFile(bytes, signal) {
     let directory;
     try {
@@ -34,7 +41,7 @@ async function writeTemporaryFile(bytes, signal) {
     }
     catch (error) {
         if (directory !== undefined) {
-            await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+            await removeTemporaryDirectory(directory);
         }
         // an error of the input and an abort keep their own error
         if (error instanceof WaveformError || signal?.aborted === true) {
@@ -150,7 +157,7 @@ async function* decodeWithFfmpeg(ffmpegPath, sampleRate, input, options) {
             await stop(ffmpeg);
         }
         if (temporary !== undefined) {
-            await rm(temporary.directory, { recursive: true, force: true, maxRetries: 5 });
+            await removeTemporaryDirectory(temporary.directory);
         }
     }
 }
@@ -163,7 +170,11 @@ export function ffmpegDecoder(options = {}) {
     if (sampleRate !== undefined && (!Number.isSafeInteger(sampleRate) || sampleRate < 1)) {
         throw new InvalidOptionError('sampleRate', `sampleRate has to be a positive integer, got ${String(sampleRate)}`);
     }
+    // JavaScript callers can give anything, an empty environment variable for example
     const ffmpegPath = options.ffmpegPath ?? 'ffmpeg';
+    if (typeof ffmpegPath !== 'string' || ffmpegPath === '' || ffmpegPath.includes('\0')) {
+        throw new InvalidOptionError('ffmpegPath', `ffmpegPath has to be the path of the ffmpeg program, got ${JSON.stringify(ffmpegPath)}`);
+    }
     return {
         name: 'ffmpeg',
         canDecode: () => true,
