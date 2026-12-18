@@ -1,11 +1,13 @@
-import { DecodeFailedError } from '../errors.js';
+import { DecoderUnavailableError } from '../errors.js';
 const ieeeFloat = 3;
 const extensible = 0xFFFE;
 function text(bytes, offset) {
     return String.fromCharCode(...bytes.subarray(offset, offset + 4));
 }
 function fail(message) {
-    throw new DecodeFailedError('ffmpeg', `the output of ffmpeg ${message}`);
+    // only reached when ffmpeg succeeded (a failed ffmpeg's explanation wins):
+    // the program is no ffmpeg, or ffmpeg did not do its work
+    throw new DecoderUnavailableError('ffmpeg', `the output of ffmpeg ${message}`);
 }
 /**
  * Reads the header, returns undefined when more bytes are needed. The sizes

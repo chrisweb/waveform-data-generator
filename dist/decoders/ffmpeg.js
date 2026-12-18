@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { DecodeFailedError, DecoderUnavailableError, InvalidOptionError, NoAudioError, WaveformError } from '../errors.js';
+import { DecodeFailedError, DecoderUnavailableError, errorMessage, InvalidOptionError, NoAudioError, ReadFailedError, WaveformError } from '../errors.js';
 import { appendTail, formatExitCode, stderrLimit } from './ffmpeg-output.js';
 import { readFloatWavStream } from './wav-stream.js';
 function ffmpegArguments(input, sampleRate) {
@@ -25,16 +25,24 @@ function ffmpegArguments(input, sampleRate) {
 }
 /** MP4 files often have their index at the end, ffmpeg has to seek to read them, which a pipe does not allow. */
 async function writeTemporaryFile(bytes, signal) {
-    const directory = await mkdtemp(join(tmpdir(), 'waveform-data-generator-'));
-    const path = join(directory, 'input.mp4');
+    let directory;
     try {
+        directory = await mkdtemp(join(tmpdir(), 'waveform-data-generator-'));
+        const path = join(directory, 'input.mp4');
         await pipeline(Readable.from(bytes), createWriteStream(path), signal === undefined ? {} : { signal });
+        return { directory, path };
     }
     catch (error) {
-        await rm(directory, { recursive: true, force: true, maxRetries: 5 });
-        throw error;
+        if (directory !== undefined) {
+            await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+        }
+        // an error of the input and an abort keep their own error
+        if (error instanceof WaveformError || signal?.aborted === true) {
+            throw error;
+        }
+        // a full disk, no permission for the temporary directory
+        throw new DecoderUnavailableError('ffmpeg', `the temporary file for the mp4 can not be written: ${errorMessage(error)}`, { cause: error });
     }
-    return { directory, path };
 }
 async function stop(ffmpeg) {
     if (ffmpeg.exitCode === null && ffmpeg.signalCode === null) {
@@ -65,7 +73,9 @@ async function* decodeWithFfmpeg(ffmpegPath, sampleRate, input, options) {
         });
         const exit = new Promise((resolveExit, rejectExit) => {
             child.once('error', rejectExit);
-            child.once('close', resolveExit);
+            child.once('close', (code, exitSignal) => {
+                resolveExit({ code, signal: exitSignal });
+            });
         });
         // awaited by settle, unless decoding stops early
         exit.catch(() => undefined);
@@ -94,8 +104,9 @@ async function* decodeWithFfmpeg(ffmpegPath, sampleRate, input, options) {
         }
         const settle = async () => {
             let code;
+            let exitSignal;
             try {
-                code = await exit;
+                ({ code, signal: exitSignal } = await exit);
             }
             catch (error) {
                 // the signal aborted and killed ffmpeg, or it could not start
@@ -108,7 +119,11 @@ async function* decodeWithFfmpeg(ffmpegPath, sampleRate, input, options) {
                 throw inputError;
             }
             if (inputError !== undefined) {
-                throw new DecodeFailedError('ffmpeg', 'reading the input failed', { cause: inputError });
+                throw new ReadFailedError('reading the input failed', { cause: inputError });
+            }
+            // stopped by a signal that is not ours (out of memory, killed by hand)
+            if (code === null) {
+                throw new DecoderUnavailableError('ffmpeg', `ffmpeg was stopped by the signal ${String(exitSignal)}`);
             }
             // no audio stream to decode (an image, a video without sound)
             if (code !== 0 && /does not contain any stream|matches no streams/.test(stderr)) {

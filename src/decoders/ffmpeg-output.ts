@@ -10,6 +10,6 @@ export function appendTail(text: string, data: string, limit: number): string {
 }
 
 /** Windows reports the exit code as an unsigned 32-bit number, ffmpeg's codes are negative. */
-export function formatExitCode(code: number | null): string {
-    return code === null ? 'none, ffmpeg was stopped by a signal' : String(code | 0)
+export function formatExitCode(code: number): string {
+    return String(code | 0)
 }
