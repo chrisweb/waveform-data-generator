@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
+import childProcess, { execFile, execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import test from 'node:test'
+import { syncBuiltinESMExports } from 'node:module'
+import test, { mock } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { runCli } from '../src/cli/run.js'
@@ -63,6 +64,7 @@ await test('cli: prints the help and the version', async () => {
     assert.equal(help.code, 0)
     assert.match(help.stdout, /--peaks/)
     assert.match(help.stdout, /--decoder/)
+    assert.match(help.stdout, /Exit codes: 0 success, 1 the input .*\s2 invalid usage, 3 the environment .*\s4 a bug/s)
     const version = await cli(['--version'])
     assert.equal(version.code, 0)
     assert.equal(version.stdout, '2.0.0-test\n')
@@ -141,10 +143,55 @@ await test('cli: uses the decoder of a plugin, before the other decoders', async
     assert.deepEqual((JSON.parse(stdout) as { peaks: number[] }).peaks, [20, 40, 60, 80, 100])
 })
 
-await test('cli: an error of a plugin exits with 1', async () => {
+await test('cli: a plugin that fails while it gets created is a bug, exit code 4', async () => {
     const { code, stderr } = await cli([demoTrackPath, '--plugin', './test/fixtures/broken-plugin'])
-    assert.equal(code, 1)
+    assert.equal(code, 4)
     assert.match(stderr, /the broken plugin failed/)
+})
+
+await test('cli: exit codes follow the fault', async () => {
+    // the input: 1
+    const missing = await cli([join(rootDirectory, 'missing.mp3')])
+    assert.equal(missing.code, 1)
+    assert.match(missing.stderr, /^ERR_INVALID_INPUT: /)
+    // invalid usage: 2
+    const invalidOption = await cli([demoTrackPath, '--peaks', '0'])
+    assert.equal(invalidOption.code, 2)
+    assert.match(invalidOption.stderr, /usage: waveform-data-generator/)
+    // the environment: 3, ffmpeg is missing
+    const originalSpawn = childProcess.spawn
+    const spawnMock = mock.method(childProcess, 'spawn', (_command: string, parameters: string[], options: childProcess.SpawnOptions) => originalSpawn('this-program-does-not-exist', parameters, options))
+    syncBuiltinESMExports()
+    try {
+        const noFfmpeg = await cli([demoTrackPath])
+        assert.equal(noFfmpeg.code, 3)
+        assert.match(noFfmpeg.stderr, /^ERR_DECODER_UNAVAILABLE: /)
+    } finally {
+        spawnMock.mock.restore()
+        syncBuiltinESMExports()
+    }
+})
+
+await test('cli: an error of a plugin with its own copy of the package keeps its fault', async () => {
+    const { code, stderr } = await cli([demoTrackPath, '--plugin', './test/fixtures/copy-error-plugin'])
+    assert.equal(code, 1)
+    assert.equal(stderr, 'ERR_DECODE_FAILED: damaged\n')
+})
+
+await test('cli: an unexpected error is a bug, exit code 4', async () => {
+    let stderr = ''
+    const io = {
+        stdout: {
+            write: (): never => {
+                throw new TypeError('stdout is closed')
+            },
+        },
+        stderr: { write: (text: string) => (stderr += text) },
+        stdin: chunksOf(new Uint8Array(0), 1),
+    }
+    const code = await runCli([demoTrackPath, '--peaks', '5'], io, '2.0.0-test')
+    assert.equal(code, 4)
+    assert.match(stderr, /stdout is closed/)
 })
 
 await test('cli: the 7 parameters of version 1 still work, with a deprecation warning', async () => {
