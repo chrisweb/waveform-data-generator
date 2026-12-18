@@ -1,3 +1,7 @@
+/** The message of anything thrown: an Error's message, anything else as text. Internal, not exported by the package. */
+export function errorMessage(error) {
+    return error instanceof Error ? error.message : String(error);
+}
 // the same symbol in every copy of this package (the global symbol registry)
 const brand = Symbol.for('waveform-data-generator.WaveformError');
 /**

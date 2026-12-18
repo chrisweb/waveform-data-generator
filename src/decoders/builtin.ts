@@ -1,8 +1,21 @@
 import { decoder as createWavDecoder } from '@audio/decode-wav'
 import { MPEGDecoder } from 'mpg123-decoder'
-import { DecodeFailedError } from '../errors.js'
+import { DecodeFailedError, errorMessage } from '../errors.js'
 import { id3TagLength } from '../format.js'
 import type { DecodedChunk, DecoderPlugin, DecodeOptions, EncodedAudio } from '../types.js'
+
+/**
+ * Runs a call into one of the two decoding libraries: what they throw is
+ * about the data (an mp3 or wav they can not decode), the input's fault.
+ * Errors of reading the input do not pass here, they keep their own class.
+ */
+function decodeWith<T>(format: string, decode: () => T): T {
+    try {
+        return decode()
+    } catch (error) {
+        throw new DecodeFailedError('builtin', `the ${format} data can not be decoded: ${errorMessage(error)}`, { cause: error })
+    }
+}
 
 function toChunk(channelData: readonly Float32Array[], samples: number, sampleRate: number): DecodedChunk {
     return { channelData: channelData.map(channel => channel.subarray(0, samples)), sampleRate }
@@ -15,7 +28,7 @@ async function* decodeWav(bytes: AsyncIterable<Uint8Array>): AsyncGenerator<Deco
         // every complete sample gets decoded right away; flush() would only
         // drop the bytes of an incomplete last sample, so it is not needed
         for await (const chunk of bytes) {
-            const decoded = wav.decode(chunk)
+            const decoded = decodeWith('wav', () => wav.decode(chunk))
             const samples = decoded.channelData[0]?.length ?? 0
             if (samples > 0) {
                 yield toChunk(decoded.channelData, samples, decoded.sampleRate)
@@ -74,7 +87,7 @@ async function* decodeMp3(bytes: AsyncIterable<Uint8Array>): AsyncGenerator<Deco
                 }
             }
             seen += chunk.length
-            const decoded = mpeg.decode(chunk)
+            const decoded = decodeWith('mp3', () => mpeg.decode(chunk))
             errors += decoded.errors.length
             // an mpeg 1 layer 3 frame has 1152 samples
             frames += decoded.samplesDecoded / 1152
@@ -92,8 +105,8 @@ async function* decodeMp3(bytes: AsyncIterable<Uint8Array>): AsyncGenerator<Deco
 
 /**
  * Decodes WAV (with @audio/decode-wav) and MP3 (with mpg123-decoder, which is
- * WebAssembly) in-process, chunk by chunk; it needs no ffmpeg. Errors of the
- * two libraries get reported as a DecodeFailedError by generatePeaks.
+ * WebAssembly) in-process, chunk by chunk; it needs no ffmpeg. What the two
+ * libraries throw is a DecodeFailedError: data they can not decode.
  */
 export function builtinDecoder(): DecoderPlugin {
     return {

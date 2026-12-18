@@ -1,5 +1,5 @@
 import { setImmediate } from 'node:timers/promises';
-import { DecodeFailedError, DecoderBugError, InternalError, InvalidArgumentError, NoAudioError, UnsupportedFormatError, WaveformError } from './errors.js';
+import { DecodeFailedError, DecoderBugError, errorMessage, InternalError, InvalidArgumentError, NoAudioError, UnsupportedFormatError, WaveformError } from './errors.js';
 import { detectFormat, headLength } from './format.js';
 import { openInput, peek } from './input.js';
 import { resolvePeaksOptions } from './options.js';
@@ -27,8 +27,7 @@ function decoderError(decoder, error) {
     if (error instanceof WaveformError) {
         return error;
     }
-    const message = error instanceof Error ? error.message : String(error);
-    return new DecoderBugError(decoder.name, `the ${decoder.name} decoder failed: ${message}`, { cause: error });
+    return new DecoderBugError(decoder.name, `the ${decoder.name} decoder failed: ${errorMessage(error)}`, { cause: error });
 }
 /** Inside generatePeaks the decoder produced the decoded audio: a wrong shape is its bug, samples that are not numbers damaged audio. */
 function decoderProblems(decoder) {

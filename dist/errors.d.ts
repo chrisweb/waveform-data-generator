@@ -7,6 +7,8 @@ export type ErrorCode = 'ERR_INVALID_ARGUMENT' | 'ERR_INVALID_OPTION' | 'ERR_INV
  * code: the calling code, a decoder plugin or this package (report it).
  */
 export type ErrorFault = 'input' | 'environment' | 'bug';
+/** The message of anything thrown: an Error's message, anything else as text. Internal, not exported by the package. */
+export declare function errorMessage(error: unknown): string;
 /**
  * The base class of every error this package throws: `code` tells what went
  * wrong, `fault` whose problem it is.
