@@ -40,12 +40,16 @@ await test('package: the bin of the build is executable', { skip: process.platfo
 await test('package: exports the library, the ffmpeg decoder and the builtin decoder', async () => {
     assert.deepEqual(Object.keys(await import('waveform-data-generator')).sort(), [
         'DecodeFailedError',
+        'DecoderBugError',
         'DecoderUnavailableError',
         'DownloadFailedError',
+        'InternalError',
+        'InvalidArgumentError',
         'InvalidInputError',
         'InvalidOptionError',
         'NoAudioError',
         'NotEnoughSamplesError',
+        'ReadFailedError',
         'UnsupportedFormatError',
         'WaveformError',
         'computePeaks',

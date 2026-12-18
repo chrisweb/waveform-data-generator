@@ -1,15 +1,19 @@
 export {
     DecodeFailedError,
+    DecoderBugError,
     DecoderUnavailableError,
     DownloadFailedError,
+    InternalError,
+    InvalidArgumentError,
     InvalidInputError,
     InvalidOptionError,
     NoAudioError,
     NotEnoughSamplesError,
+    ReadFailedError,
     UnsupportedFormatError,
     WaveformError,
 } from './errors.js'
-export type { ErrorCode } from './errors.js'
+export type { ErrorCode, ErrorFault } from './errors.js'
 export { generatePeaks } from './generate.js'
 export { computePeaks } from './peaks.js'
 export type {
