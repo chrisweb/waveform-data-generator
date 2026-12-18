@@ -1,4 +1,4 @@
-import { InvalidInputError, NoAudioError, NotEnoughSamplesError } from './errors.js'
+import { InternalError, InvalidArgumentError, NoAudioError, NotEnoughSamplesError, WaveformError } from './errors.js'
 import { resolvePeaksOptions, type ResolvedPeaksOptions } from './options.js'
 import type { DecodedAudio, DecodedChunk, MixedPeaksResult, PeaksOptions, PeaksResult, SeparatePeaksResult } from './types.js'
 
@@ -32,7 +32,24 @@ function mixChannels(channelData: readonly Float32Array[], length: number): Floa
     return mixed
 }
 
-export function createPeaksAccumulator(options: ResolvedPeaksOptions): PeaksAccumulator {
+/**
+ * Who produced the decoded audio decides whose fault its problems are: the
+ * caller of computePeaks, or the decoder inside generatePeaks.
+ */
+export interface AudioProblems {
+    /** decoded audio of the wrong shape: no channel, channels of different lengths, a bad or changing sample rate or channel count */
+    shape(message: string): WaveformError
+    /** samples that are not numbers (NaN, Infinity) */
+    samples(message: string): WaveformError
+}
+
+/** The problems of the decoded audio given to computePeaks: the caller's argument. */
+export const argumentProblems: AudioProblems = {
+    shape: message => new InvalidArgumentError('audio', message),
+    samples: message => new InvalidArgumentError('audio', message),
+}
+
+export function createPeaksAccumulator(options: ResolvedPeaksOptions, problems: AudioProblems): PeaksAccumulator {
     // an even number
     const windowLimit = Math.max(minimumWindowLimit, options.peaks * windowsPerPeak)
     const measure = options.method === 'average' ? Math.abs : (sample: number) => sample * sample
@@ -90,16 +107,16 @@ export function createPeaksAccumulator(options: ResolvedPeaksOptions): PeaksAccu
     function check(chunk: DecodedChunk): void {
         const first = chunk.channelData[0]
         if (first === undefined) {
-            throw new InvalidInputError('decoded audio needs at least one channel')
+            throw problems.shape('decoded audio needs at least one channel')
         }
         if (!Number.isFinite(chunk.sampleRate) || chunk.sampleRate <= 0) {
-            throw new InvalidInputError(`the sample rate has to be a positive number, got ${String(chunk.sampleRate)}`)
+            throw problems.shape(`the sample rate has to be a positive number, got ${String(chunk.sampleRate)}`)
         }
         if (chunk.channelData.some(channel => channel.length !== first.length)) {
-            throw new InvalidInputError('every channel needs the same number of samples')
+            throw problems.shape('every channel needs the same number of samples')
         }
         if (channelCount !== 0 && (chunk.sampleRate !== sampleRate || chunk.channelData.length !== channelCount)) {
-            throw new InvalidInputError('every chunk needs the sample rate and the number of channels of the first chunk')
+            throw problems.shape('every chunk needs the sample rate and the number of channels of the first chunk')
         }
     }
 
@@ -171,7 +188,7 @@ export function createPeaksAccumulator(options: ResolvedPeaksOptions): PeaksAccu
             for (const value of channelValues) {
                 // NaN or Infinity come from samples that are no numbers
                 if (!Number.isFinite(value)) {
-                    throw new InvalidInputError('the decoded audio has samples that are not numbers (NaN or Infinity)')
+                    throw problems.samples('the decoded audio has samples that are not numbers (NaN or Infinity)')
                 }
                 loudest = Math.max(loudest, value)
             }
@@ -194,7 +211,14 @@ export function computePeaks(audio: DecodedAudio, options: PeaksOptions & { chan
 export function computePeaks(audio: DecodedAudio, options?: PeaksOptions & { channels?: 'mix' }): MixedPeaksResult
 export function computePeaks(audio: DecodedAudio, options?: PeaksOptions): PeaksResult
 export function computePeaks(audio: DecodedAudio, options?: PeaksOptions): PeaksResult {
-    const accumulator = createPeaksAccumulator(resolvePeaksOptions(options))
-    accumulator.add(audio)
-    return accumulator.finish()
+    const accumulator = createPeaksAccumulator(resolvePeaksOptions(options), argumentProblems)
+    try {
+        accumulator.add(audio)
+        return accumulator.finish()
+    } catch (error) {
+        if (error instanceof WaveformError) {
+            throw error
+        }
+        throw new InternalError(`an unexpected error, please report it: ${String(error)}`, { cause: error })
+    }
 }

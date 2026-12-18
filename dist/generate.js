@@ -1,5 +1,5 @@
 import { setImmediate } from 'node:timers/promises';
-import { DecodeFailedError, InvalidOptionError, NoAudioError, UnsupportedFormatError, WaveformError } from './errors.js';
+import { DecodeFailedError, DecoderBugError, InternalError, InvalidArgumentError, NoAudioError, UnsupportedFormatError, WaveformError } from './errors.js';
 import { detectFormat, headLength } from './format.js';
 import { openInput, peek } from './input.js';
 import { resolvePeaksOptions } from './options.js';
@@ -14,17 +14,28 @@ export function isDecoderPlugin(value) {
 function resolveDecoders(decoder) {
     const decoders = Array.isArray(decoder) ? decoder : [decoder];
     if (decoders.length === 0 || !decoders.every(isDecoderPlugin)) {
-        throw new InvalidOptionError('decoder', 'decoder has to be a decoder plugin or a list of decoder plugins, like builtinDecoder() or ffmpegDecoder()');
+        throw new InvalidArgumentError('decoder', 'decoder has to be a decoder plugin or a list of decoder plugins, like builtinDecoder() or ffmpegDecoder()');
     }
     return decoders;
 }
-/** Errors of a plugin that are not errors of this package become a DecodeFailedError. */
+/**
+ * The errors of this package a plugin throws (of any copy of the package)
+ * state their cause, they pass through; anything else breaks the plugin
+ * contract: a DecoderBugError.
+ */
 function decoderError(decoder, error) {
     if (error instanceof WaveformError) {
         return error;
     }
     const message = error instanceof Error ? error.message : String(error);
-    return new DecodeFailedError(decoder.name, `the ${decoder.name} decoder failed: ${message}`, { cause: error });
+    return new DecoderBugError(decoder.name, `the ${decoder.name} decoder failed: ${message}`, { cause: error });
+}
+/** Inside generatePeaks the decoder produced the decoded audio: a wrong shape is its bug, samples that are not numbers damaged audio. */
+function decoderProblems(decoder) {
+    return {
+        shape: message => new DecoderBugError(decoder.name, `the ${decoder.name} decoder gave decoded audio of the wrong shape: ${message}`),
+        samples: message => new DecodeFailedError(decoder.name, message),
+    };
 }
 function chooseDecoder(decoders, format) {
     for (const decoder of decoders) {
@@ -43,7 +54,6 @@ function chooseDecoder(decoders, format) {
 }
 async function decode(source, path, decoders, options) {
     const { signal } = options;
-    const accumulator = createPeaksAccumulator(resolvePeaksOptions(options));
     const start = await peek(source, startLength);
     const { head, bytes } = await peek(start.bytes, headLength(start.head));
     if (head.length === 0) {
@@ -51,6 +61,7 @@ async function decode(source, path, decoders, options) {
     }
     const format = detectFormat(head);
     const decoder = chooseDecoder(decoders, format);
+    const accumulator = createPeaksAccumulator(resolvePeaksOptions(options), decoderProblems(decoder));
     const input = path === undefined ? { bytes } : { bytes, path };
     try {
         // leaving the loop early (an error or an abort) closes the decoder
@@ -89,7 +100,11 @@ export async function generatePeaks(input, options) {
         if (signal?.aborted === true) {
             throw signal.reason;
         }
-        throw error;
+        if (error instanceof WaveformError) {
+            throw error;
+        }
+        // every error has a fault: anything else is a bug of this package
+        throw new InternalError(`an unexpected error, please report it: ${String(error)}`, { cause: error });
     }
 }
 //# sourceMappingURL=generate.js.map

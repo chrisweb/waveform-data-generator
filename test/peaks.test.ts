@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
-import { InvalidInputError, InvalidOptionError, NoAudioError, NotEnoughSamplesError } from '../src/errors.js'
+import { InternalError, InvalidArgumentError, InvalidOptionError, NoAudioError, NotEnoughSamplesError } from '../src/errors.js'
 import { resolvePeaksOptions } from '../src/options.js'
-import { computePeaks, createPeaksAccumulator } from '../src/peaks.js'
+import { argumentProblems, computePeaks, createPeaksAccumulator } from '../src/peaks.js'
 import type { DecodedAudio, PeaksMethod, PeaksOptions } from '../src/types.js'
 
 function f32(...values: number[]): Float32Array {
@@ -103,7 +103,7 @@ await test('peaks: audio added in chunks of any size gives the same result', () 
     for (const channels of ['mix', 'separate'] as const) {
         const expected = computePeaks({ channelData, sampleRate: 97 }, { peaks: 10, method: 'rms', channels })
         for (const chunkSize of [1, 3, 7]) {
-            const accumulator = createPeaksAccumulator(resolvePeaksOptions({ peaks: 10, method: 'rms', channels }))
+            const accumulator = createPeaksAccumulator(resolvePeaksOptions({ peaks: 10, method: 'rms', channels }), argumentProblems)
             for (let start = 0; start < 97; start += chunkSize) {
                 accumulator.add({ channelData: channelData.map(channel => channel.subarray(start, start + chunkSize)), sampleRate: 97 })
             }
@@ -112,27 +112,45 @@ await test('peaks: audio added in chunks of any size gives the same result', () 
     }
 })
 
-await test('peaks: a chunk that does not match the first one is an InvalidInputError', () => {
+// decoded audio given to computePeaks is the caller's argument
+function isAudioArgument(error: unknown): boolean {
+    assert.ok(error instanceof InvalidArgumentError)
+    assert.equal(error.argument, 'audio')
+    assert.equal(error.fault, 'bug')
+    return true
+}
+
+await test('peaks: decoded audio of the wrong shape is a problem of who gave it, for computePeaks an InvalidArgumentError', () => {
     const options = resolvePeaksOptions({ peaks: 2 })
-    const sampleRate = createPeaksAccumulator(options)
+    const sampleRate = createPeaksAccumulator(options, argumentProblems)
     sampleRate.add({ channelData: [f32(0.1, 0.2)], sampleRate: 2 })
     assert.throws(() => {
         sampleRate.add({ channelData: [f32(0.1, 0.2)], sampleRate: 3 })
-    }, InvalidInputError)
-    const channelCount = createPeaksAccumulator(options)
+    }, isAudioArgument)
+    const channelCount = createPeaksAccumulator(options, argumentProblems)
     channelCount.add({ channelData: [f32(0.1, 0.2)], sampleRate: 2 })
     assert.throws(() => {
         channelCount.add({ channelData: [f32(0.1, 0.2), f32(0.1, 0.2)], sampleRate: 2 })
-    }, InvalidInputError)
-    assert.throws(() => {
-        createPeaksAccumulator(options).add({ channelData: [f32(0.1, 0.2), f32(0.1)], sampleRate: 2 })
-    }, InvalidInputError)
-    assert.throws(() => {
-        createPeaksAccumulator(options).add({ channelData: [], sampleRate: 2 })
-    }, InvalidInputError)
-    assert.throws(() => {
-        createPeaksAccumulator(options).add({ channelData: [f32(0.1)], sampleRate: 0 })
-    }, InvalidInputError)
+    }, isAudioArgument)
+    for (const audio of [{ channelData: [f32(0.1, 0.2), f32(0.1)], sampleRate: 2 }, { channelData: [], sampleRate: 2 }, { channelData: [f32(0.1)], sampleRate: 0 }]) {
+        assert.throws(() => computePeaks(audio, { peaks: 1 }), isAudioArgument)
+    }
+})
+
+await test('peaks: an unexpected error of computePeaks is an InternalError', () => {
+    const cause = new TypeError('boom')
+    const audio = {
+        get channelData(): Float32Array[] {
+            throw cause
+        },
+        sampleRate: 2,
+    }
+    assert.throws(() => computePeaks(audio, { peaks: 1 }), (error: unknown) => {
+        assert.ok(error instanceof InternalError)
+        assert.equal(error.fault, 'bug')
+        assert.equal(error.cause, cause)
+        return true
+    })
 })
 
 // a plain implementation of the floor windows v1 and holoarcade use, to
@@ -178,7 +196,7 @@ await test('peaks: a long track does not need memory in proportion to its length
     // 15 minutes are enough to merge the fine windows several times
     const second = Float32Array.from({ length: 44100 }, (_, index) => Math.sin(index / 10))
     const chunk = { channelData: [second, second], sampleRate: 44100 }
-    const accumulator = createPeaksAccumulator(resolvePeaksOptions(undefined))
+    const accumulator = createPeaksAccumulator(resolvePeaksOptions(undefined), argumentProblems)
     // the garbage of the chunks would count without a collection first
     collectGarbage()
     const before = process.memoryUsage()
@@ -201,8 +219,8 @@ await test('peaks: more than a hundred thousand peaks', () => {
     assert.equal(Math.max(...result.peaks.slice(0, 100)), 100)
 })
 
-await test('peaks: samples that are not numbers are an InvalidInputError, not null peaks', () => {
+await test('peaks: samples that are not numbers are an InvalidArgumentError for computePeaks, not null peaks', () => {
     for (const bad of [Number.NaN, Number.POSITIVE_INFINITY]) {
-        assert.throws(() => computePeaks({ channelData: [f32(0.1, bad, 0.3, 0.4)], sampleRate: 4 }, { peaks: 2 }), InvalidInputError)
+        assert.throws(() => computePeaks({ channelData: [f32(0.1, bad, 0.3, 0.4)], sampleRate: 4 }, { peaks: 2 }), isAudioArgument)
     }
 })
