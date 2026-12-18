@@ -1,5 +1,6 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# Auto detect text files, LF in the repository and in every checkout (a build on
+# Windows is then byte-identical to the build of CI)
+* text=auto eol=lf
 
 # JS files must always use LF for tools to work
 *.js eol=lf
