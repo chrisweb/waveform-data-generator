@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { DecodeFailedError, DecoderUnavailableError, InvalidOptionError, WaveformError } from '../errors.js';
+import { DecodeFailedError, DecoderUnavailableError, InvalidOptionError, NoAudioError, WaveformError } from '../errors.js';
+import { appendTail, formatExitCode, stderrLimit } from './ffmpeg-output.js';
 import { readFloatWavStream } from './wav-stream.js';
 function ffmpegArguments(input, sampleRate) {
     return [
@@ -60,7 +61,7 @@ async function* decodeWithFfmpeg(ffmpegPath, sampleRate, input, options) {
         let stderr = '';
         child.stderr.setEncoding('utf8');
         child.stderr.on('data', (data) => {
-            stderr += data;
+            stderr = appendTail(stderr, data, stderrLimit);
         });
         const exit = new Promise((resolveExit, rejectExit) => {
             child.once('error', rejectExit);
@@ -109,8 +110,12 @@ async function* decodeWithFfmpeg(ffmpegPath, sampleRate, input, options) {
             if (inputError !== undefined) {
                 throw new DecodeFailedError('ffmpeg', 'reading the input failed', { cause: inputError });
             }
+            // no audio stream to decode (an image, a video without sound)
+            if (code !== 0 && /does not contain any stream|matches no streams/.test(stderr)) {
+                throw new NoAudioError(`the input has no audio stream: ${stderr.trim()}`);
+            }
             if (code !== 0) {
-                throw new DecodeFailedError('ffmpeg', `ffmpeg failed (exit code ${String(code)}): ${stderr.trim()}`);
+                throw new DecodeFailedError('ffmpeg', `ffmpeg failed (exit code ${formatExitCode(code)}): ${stderr.trim()}`);
             }
         };
         try {

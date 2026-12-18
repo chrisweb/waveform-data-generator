@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { open, stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DownloadFailedError, InvalidInputError } from './errors.js'
@@ -19,17 +19,34 @@ function isAsyncIterable(input: unknown): input is AsyncIterable<Uint8Array> {
     return typeof input === 'object' && input !== null && Symbol.asyncIterator in input
 }
 
+function cannotBeRead(path: string, error: unknown): InvalidInputError {
+    return new InvalidInputError(`the file ${path} can not be read (${String((error as NodeJS.ErrnoException).code)})`, { cause: error })
+}
+
 async function openFile(filePath: string, signal: AbortSignal | undefined): Promise<EncodedAudio> {
     const path = resolve(filePath)
     let isFile: boolean
     try {
         isFile = (await stat(path)).isFile()
     } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        // ENOTDIR: a part of the path is a file
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+            throw cannotBeRead(path, error)
+        }
         const hint = /^https?:\/\//.test(filePath) ? ', to download a URL pass a URL object: new URL(\'' + filePath + '\')' : ''
         throw new InvalidInputError(`the file ${path} does not exist${hint}`, { cause: error })
     }
     if (!isFile) {
         throw new InvalidInputError(`${path} is not a file`)
+    }
+    // stat works on a file without read permission, opening it does not:
+    // opened and closed here, the error says why. The stream opens it again,
+    // a FileHandle that nobody closes would crash the process when collected
+    try {
+        await (await open(path)).close()
+    } catch (error) {
+        throw cannotBeRead(path, error)
     }
     const stream = signal === undefined ? createReadStream(path) : createReadStream(path, { signal })
     return { bytes: stream, path }

@@ -90,7 +90,7 @@ Every peak covers the same number of samples, the samples after the last whole p
 
 ### Decoders
 
-**`builtinDecoder()`** from `waveform-data-generator/builtin` decodes WAV (with [@audio/decode-wav](https://www.npmjs.com/package/@audio/decode-wav)) and MP3 (with [mpg123-decoder](https://www.npmjs.com/package/mpg123-decoder), WebAssembly) in-process, chunk by chunk. It needs no binary, which makes it the decoder for serverless functions. MP3 data that is damaged beyond use (more frames that can not be decoded than frames that can) is an `ERR_DECODE_FAILED` instead of invented peaks. mpg123 always decodes to two channels: a mono MP3 has a `channelCount` of 2, and with separate channels its two lists are the same.
+**`builtinDecoder()`** from `waveform-data-generator/builtin` decodes WAV (with [@audio/decode-wav](https://www.npmjs.com/package/@audio/decode-wav)) and MP3 (with [mpg123-decoder](https://www.npmjs.com/package/mpg123-decoder), WebAssembly) in-process, chunk by chunk. It needs no binary, which makes it the decoder for serverless functions. MP3 data that is damaged beyond use (more frames that can not be decoded than frames that can) is an `ERR_DECODE_FAILED` instead of invented peaks. It does not decode RF64 (WAV files larger than 4 GB), with a list of decoders ffmpeg decodes them.
 
 **`ffmpegDecoder(options)`** from `waveform-data-generator/ffmpeg` decodes every format ffmpeg reads, also chunk by chunk. Its options:
 
@@ -118,12 +118,12 @@ Every error is a `WaveformError` with a `code`:
 | Code | Class | When |
 | --- | --- | --- |
 | `ERR_INVALID_OPTION` | `InvalidOptionError` | an option has an invalid value, `option` names it |
-| `ERR_INVALID_INPUT` | `InvalidInputError` | the input can not be read: a file that does not exist, a stream that fails or that does not give bytes |
+| `ERR_INVALID_INPUT` | `InvalidInputError` | the input can not be read: a file that does not exist or that can not be read (the message says why, for example `EACCES`), a stream that fails or that does not give bytes |
 | `ERR_DOWNLOAD_FAILED` | `DownloadFailedError` | the download of a URL failed, see `url`; `status` is the error status of the server, or undefined when there was no response (the network, see `cause`) |
 | `ERR_UNSUPPORTED_FORMAT` | `UnsupportedFormatError` | none of the decoders can decode the format, see `format` and `decoders` |
 | `ERR_DECODER_UNAVAILABLE` | `DecoderUnavailableError` | a decoder can not run, for example ffmpeg is not installed |
 | `ERR_DECODE_FAILED` | `DecodeFailedError` | decoding failed, for example a damaged file; the message includes the explanation of ffmpeg |
-| `ERR_NO_AUDIO` | `NoAudioError` | the input is empty, or has no samples |
+| `ERR_NO_AUDIO` | `NoAudioError` | the input is empty, has no samples, or has no audio stream (an image, a video without sound) |
 | `ERR_NOT_ENOUGH_SAMPLES` | `NotEnoughSamplesError` | the audio has fewer samples than the number of peaks requested |
 
 ```js
@@ -153,7 +153,8 @@ waveform-data-generator <file | URL | -> [options]
   --channels <mode>       mix (default) or separate: one list per channel
   --decoder <name>        ffmpeg (default), builtin (wav and mp3, no ffmpeg
                           needed) or auto (builtin for wav and mp3, ffmpeg
-                          for the other formats)
+                          for the other formats and for every format with
+                          --sample-rate)
   --sample-rate <hz>      resample first (ffmpeg only)
   --format <name>         json (default) or text: the peaks, comma separated
   --plugin <package>      a decoder plugin, tried before the other decoders
@@ -173,7 +174,7 @@ A decoder is a plain object, so other decoders can be added without changing thi
 /** @type {import('waveform-data-generator').DecoderPlugin} */
 const myDecoder = {
     name: 'my-decoder',
-    // the format recognized by the first bytes ('wav', 'mp3', 'ogg', 'flac', 'mp4', 'webm'), undefined when unknown
+    // the format recognized by the first bytes ('wav', 'rf64', 'mp3', 'ogg', 'flac', 'mp4', 'webm'), undefined when unknown
     canDecode: format => format === 'ogg',
     // the encoded audio in (input.bytes, and input.path for files), decoded audio out, chunk by chunk
     decode: async function* (input, options) {
@@ -187,7 +188,7 @@ const myDecoder = {
 await generatePeaks('song.ogg', { decoder: [myDecoder, ffmpegDecoder()] })
 ```
 
-The command line loads plugins with `--plugin <package>`: the default export of the package has to be a decoder plugin, or a function that returns one.
+The command line loads plugins with `--plugin <package>`: the default export of the package has to be a decoder plugin, or a function that returns one. It gets found from the current directory: a package with `exports` (or a file of it, like `some-package/decoder`) the way `import` finds it, with the conditions `import`, `node` and `default`; any other package, a file (also without extension) or a directory the way `require.resolve` finds it.
 
 ## Example server
 

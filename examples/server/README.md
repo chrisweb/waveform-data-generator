@@ -22,13 +22,13 @@ The server listens on `http://127.0.0.1:35000`, change it with the `PORT` and `H
 
 - `GET /` this page
 - `GET /peaks?file=868276.ogg` the peaks of a file of the audio directory (the `demo` directory of the repository); only plain file names are accepted, no paths
-- `POST /peaks` the peaks of the audio file in the body of the request, for example `curl --data-binary @song.mp3 http://127.0.0.1:35000/peaks`
+- `POST /peaks` the peaks of the audio file in the body of the request, for example `curl --data-binary @song.mp3 http://127.0.0.1:35000/peaks`; uploads are limited to 100 MB (the `maxUploadBytes` option of `createPeaksServer`)
 
 Both accept the options `peaks`, `method` and `channels` as query parameters, for example `/peaks?file=868276.ogg&peaks=100&method=rms`.
 
 The response is the result of `generatePeaks`: `{ "channels": "mix", "peaks": [...], "duration": 272.9, "sampleRate": 44100, "channelCount": 2 }`.
 
-Errors are JSON too, `{ "error": { "code": "ERR_INVALID_OPTION", "message": "..." } }`, with the status 400 for invalid requests, 404 for missing files, 422 for audio that is empty or too short, and 500 when decoding failed.
+Errors are JSON too, `{ "error": { "code": "ERR_INVALID_OPTION", "message": "..." } }`, with the status 400 for invalid requests, 404 for missing files, 413 for uploads larger than the limit, 422 for audio that is empty, too short or can not be decoded, and 500 for errors of the server (like a missing ffmpeg). When the client disconnects, the server stops decoding.
 
 ## Tests
 

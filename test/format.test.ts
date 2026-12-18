@@ -20,7 +20,7 @@ function bytes(...values: (number | string)[]): Uint8Array {
 
 const cases: [string, Uint8Array, AudioFormat | undefined][] = [
     ['wav', bytes('RIFF', 0x24, 0, 0, 0, 'WAVE'), 'wav'],
-    ['wav as rf64', bytes('RF64', 0xFF, 0xFF, 0xFF, 0xFF, 'WAVE'), 'wav'],
+    ['rf64 (a wav larger than 4 GB)', bytes('RF64', 0xFF, 0xFF, 0xFF, 0xFF, 'WAVE'), 'rf64'],
     ['riff that is not a wav (avi)', bytes('RIFF', 0x24, 0, 0, 0, 'AVI '), undefined],
     ['an id3 tag with nothing behind it', bytes('ID3', 4, 0, 0, 0, 0, 0, 0, 0, 0), undefined],
     ['mp3 frame (mpeg 1 layer 3)', bytes(0xFF, 0xFB, 0x90, 0x64, 0, 0, 0, 0, 0, 0, 0, 0), 'mp3'],

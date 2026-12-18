@@ -181,3 +181,20 @@ export function mockFetch(handler: (url: string) => Response): { restore(): void
         },
     }
 }
+
+/** A 1x1 pixel bitmap: a media file without an audio stream. */
+export function createBitmap(): Uint8Array {
+    const bitmap = new Uint8Array(58)
+    const view = new DataView(bitmap.buffer)
+    view.setUint8(0, 0x42)
+    view.setUint8(1, 0x4D)
+    view.setUint32(2, 58, true)
+    view.setUint32(10, 54, true)
+    view.setUint32(14, 40, true)
+    view.setInt32(18, 1, true)
+    view.setInt32(22, 1, true)
+    view.setUint16(26, 1, true)
+    view.setUint16(28, 24, true)
+    view.setUint32(34, 4, true)
+    return bitmap
+}

@@ -1,12 +1,10 @@
-import { createRequire } from 'node:module';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { builtinDecoder } from '../decoders/builtin.js';
 import { ffmpegDecoder } from '../decoders/ffmpeg.js';
 import { InvalidOptionError, WaveformError } from '../errors.js';
-import { generatePeaks, isDecoderPlugin } from '../generate.js';
+import { generatePeaks } from '../generate.js';
 import { translateLegacyArguments } from './legacy.js';
+import { loadPlugin, PluginError } from './plugins.js';
 const usage = 'usage: waveform-data-generator <file | URL | -> [--peaks <n>] [--method average|rms] [--channels mix|separate] [--decoder ffmpeg|builtin|auto] [--sample-rate <hz>] [--format json|text] [--plugin <package>]';
 const help = `${usage}
 
@@ -19,7 +17,8 @@ loudest peak. Runs server-side only (Node.js).
   --channels <mode>       mix (default) or separate: one list per channel
   --decoder <name>        ffmpeg (default), builtin (wav and mp3, no ffmpeg
                           needed) or auto (builtin for wav and mp3, ffmpeg
-                          for the other formats)
+                          for the other formats and for every format with
+                          --sample-rate)
   --sample-rate <hz>      resample first (ffmpeg only)
   --format <name>         json (default) or text: the peaks, comma separated
   --plugin <package>      a decoder plugin, tried before the other decoders
@@ -57,23 +56,6 @@ function parseOptions(argv) {
         },
     });
 }
-async function loadPlugin(name) {
-    let module;
-    try {
-        // plugins get resolved from the current directory, like the files
-        const resolved = createRequire(join(process.cwd(), 'index.js')).resolve(name);
-        module = await import(pathToFileURL(resolved).href);
-    }
-    catch (error) {
-        throw new UsageError(`the plugin ${name} could not be loaded: ${String(error)}`, { cause: error });
-    }
-    const exported = module.default;
-    const plugin = typeof exported === 'function' ? exported() : exported;
-    if (!isDecoderPlugin(plugin)) {
-        throw new UsageError(`the default export of the plugin ${name} is no decoder plugin`);
-    }
-    return plugin;
-}
 function decodersFor(name, sampleRate) {
     const ffmpeg = () => ffmpegDecoder(sampleRate === undefined ? {} : { sampleRate: Number(sampleRate) });
     switch (name) {
@@ -85,7 +67,8 @@ function decodersFor(name, sampleRate) {
             }
             return [builtinDecoder()];
         case 'auto':
-            return [builtinDecoder(), ffmpeg()];
+            // only ffmpeg can resample, with a sample rate it decodes every format
+            return sampleRate === undefined ? [builtinDecoder(), ffmpeg()] : [ffmpeg()];
         default:
             throw new UsageError(`--decoder has to be ffmpeg, builtin or auto, got ${name}`);
     }
@@ -95,7 +78,12 @@ function inputFor(argument, io) {
         return io.stdin;
     }
     if (/^https?:\/\//i.test(argument)) {
-        return new URL(argument);
+        try {
+            return new URL(argument);
+        }
+        catch (error) {
+            throw new UsageError(`${argument} is not a valid URL`, { cause: error });
+        }
     }
     return argument;
 }
@@ -129,7 +117,7 @@ export async function runCli(argv, io, version) {
         }
         const plugins = [];
         for (const name of values.plugin) {
-            plugins.push(await loadPlugin(name));
+            plugins.push(await loadPlugin(name, process.cwd()));
         }
         const decoders = [...plugins, ...decodersFor(values.decoder, values['sample-rate'])];
         // the values get checked by generatePeaks
@@ -150,7 +138,7 @@ export async function runCli(argv, io, version) {
         return 0;
     }
     catch (error) {
-        if (error instanceof UsageError || error instanceof InvalidOptionError) {
+        if (error instanceof UsageError || error instanceof PluginError || error instanceof InvalidOptionError) {
             io.stderr.write(`${error.message}\n${usage}\n`);
             return 2;
         }
