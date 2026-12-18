@@ -2,7 +2,7 @@ import { stat, readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { marked } from 'marked'
-import { generatePeaks, InvalidInputError, WaveformError, type AudioInput, type ChannelMode, type DecoderPlugin, type PeaksMethod, type PeaksOptions } from 'waveform-data-generator'
+import { generatePeaks, InvalidInputError, WaveformError, type AudioInput, type ChannelMode, type DecoderPlugin, type ErrorFault, type PeaksMethod, type PeaksOptions } from 'waveform-data-generator'
 import { builtinDecoder } from 'waveform-data-generator/builtin'
 import { ffmpegDecoder } from 'waveform-data-generator/ffmpeg'
 
@@ -28,22 +28,24 @@ function send(response: ServerResponse, status: number, contentType: string, bod
     response.end(body)
 }
 
-function sendError(response: ServerResponse, status: number, code: string, message: string): void {
-    send(response, status, 'application/json', JSON.stringify({ error: { code, message } }))
+function sendError(response: ServerResponse, status: number, code: string, fault: ErrorFault, message: string): void {
+    send(response, status, 'application/json', JSON.stringify({ error: { code, fault, message } }))
 }
 
+// the status of an error by its fault: the user's request, the server's
+// environment (try again later), or a bug
+const statusOfFault = { input: 422, environment: 503, bug: 500 } as const satisfies Record<ErrorFault, number>
+
+/** The status of an error: by its fault, a few codes have a more precise one. */
 function statusOf(error: WaveformError): number {
     switch (error.code) {
         case 'ERR_INVALID_OPTION':
         case 'ERR_INVALID_INPUT':
-        case 'ERR_UNSUPPORTED_FORMAT':
             return 400
-        case 'ERR_NO_AUDIO':
-        case 'ERR_NOT_ENOUGH_SAMPLES':
-        case 'ERR_DECODE_FAILED':
-            return 422
+        case 'ERR_UNSUPPORTED_FORMAT':
+            return 415
         default:
-            return 500
+            return statusOfFault[error.fault]
     }
 }
 
@@ -87,7 +89,7 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
         return
     }
     if (url.pathname !== '/peaks' || (request.method !== 'GET' && request.method !== 'POST')) {
-        sendError(response, 404, 'ERR_NOT_FOUND', 'there is nothing here, see the endpoints on the home page')
+        sendError(response, 404, 'ERR_NOT_FOUND', 'input', 'there is nothing here, see the endpoints on the home page')
         return
     }
     let input: AudioInput
@@ -98,7 +100,7 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
         }
         const path = join(options.audioDirectory, name)
         if (!(await isFile(path))) {
-            sendError(response, 404, 'ERR_NOT_FOUND', `there is no file ${name} in the audio directory`)
+            sendError(response, 404, 'ERR_NOT_FOUND', 'input', `there is no file ${name} in the audio directory`)
             return
         }
         input = path
@@ -135,11 +137,12 @@ export function createPeaksServer(options: PeaksServerOptions): Server {
             if (cause instanceof UploadTooLargeError) {
                 // the rest of the upload is not read: the client learns it from the closed connection
                 response.setHeader('Connection', 'close')
-                sendError(response, 413, 'ERR_UPLOAD_TOO_LARGE', cause.message)
+                sendError(response, 413, 'ERR_UPLOAD_TOO_LARGE', 'input', cause.message)
             } else if (error instanceof WaveformError) {
-                sendError(response, statusOf(error), error.code, error.message)
+                // also the errors of a plugin with its own copy of the package
+                sendError(response, statusOf(error), error.code, error.fault, error.message)
             } else {
-                sendError(response, 500, 'ERR_INTERNAL', String(error))
+                sendError(response, 500, 'ERR_INTERNAL', 'bug', String(error))
             }
         })
     })

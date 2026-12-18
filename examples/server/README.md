@@ -28,7 +28,19 @@ Both accept the options `peaks`, `method` and `channels` as query parameters, fo
 
 The response is the result of `generatePeaks`: `{ "channels": "mix", "peaks": [...], "duration": 272.9, "sampleRate": 44100, "channelCount": 2 }`.
 
-Errors are JSON too, `{ "error": { "code": "ERR_INVALID_OPTION", "message": "..." } }`, with the status 400 for invalid requests, 404 for missing files, 413 for uploads larger than the limit, 422 for audio that is empty, too short or can not be decoded, and 500 for errors of the server (like a missing ffmpeg). When the client disconnects, the server stops decoding.
+Errors are JSON too, `{ "error": { "code": "ERR_INVALID_OPTION", "fault": "input", "message": "..." } }`: the `code` of the error and its `fault`, whose problem it is (`input`, `environment` or `bug`, see the errors in the README of the library). The status follows the fault:
+
+| Status | When |
+| --- | --- |
+| 400 | an invalid option, a file name that is not allowed |
+| 404 | a file that is not in the audio directory, an unknown page |
+| 413 | an upload larger than the limit |
+| 415 | a format no decoder can decode |
+| 422 | any other problem of the audio (empty, too short, damaged) |
+| 503 | the environment: ffmpeg is missing or was stopped, a file of the audio directory can not be read; trying again later may work |
+| 500 | a bug, in a decoder plugin or in the server |
+
+When the client disconnects, the server stops decoding.
 
 ## Tests
 
