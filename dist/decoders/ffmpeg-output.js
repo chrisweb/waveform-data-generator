@@ -8,6 +8,6 @@ export function appendTail(text, data, limit) {
 }
 /** Windows reports the exit code as an unsigned 32-bit number, ffmpeg's codes are negative. */
 export function formatExitCode(code) {
-    return code === null ? 'none, ffmpeg was stopped by a signal' : String(code | 0);
+    return String(code | 0);
 }
 //# sourceMappingURL=ffmpeg-output.js.map

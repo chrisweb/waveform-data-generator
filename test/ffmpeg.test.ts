@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import childProcess, { execFileSync } from 'node:child_process'
-import { copyFile, readdir, readFile, writeFile } from 'node:fs/promises'
+import fsPromises, { copyFile, readdir, readFile, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { mock } from 'node:test'
+import { setTimeout } from 'node:timers/promises'
 import { builtinDecoder } from '../src/decoders/builtin.js'
 import { ffmpegDecoder } from '../src/decoders/ffmpeg.js'
 import { appendTail, formatExitCode } from '../src/decoders/ffmpeg-output.js'
-import { DecodeFailedError, DecoderUnavailableError, InvalidInputError, InvalidOptionError, NoAudioError, NotEnoughSamplesError } from '../src/errors.js'
+import { DecodeFailedError, DecoderUnavailableError, InvalidOptionError, NoAudioError, NotEnoughSamplesError, ReadFailedError } from '../src/errors.js'
 import { generatePeaks } from '../src/generate.js'
 import { openInput } from '../src/input.js'
 import type { DecoderPlugin } from '../src/types.js'
@@ -58,6 +59,13 @@ await test('ffmpeg: resamples to the sample rate given to the decoder', async ()
 await test('ffmpeg: an invalid sample rate is an InvalidOptionError', () => {
     for (const sampleRate of [0, -1, 1.5]) {
         assert.throws(() => ffmpegDecoder({ sampleRate }), (error: unknown) => error instanceof InvalidOptionError && error.option === 'sampleRate')
+    }
+})
+
+await test('ffmpeg: an empty ffmpegPath is an InvalidOptionError, not a bug of the decoder', () => {
+    // like ffmpegPath: process.env.FFMPEG_PATH with an empty variable
+    for (const ffmpegPath of ['', 'ff\u0000mpeg', 42]) {
+        assert.throws(() => ffmpegDecoder({ ffmpegPath: ffmpegPath as string }), (error: unknown) => error instanceof InvalidOptionError && error.option === 'ffmpegPath')
     }
 })
 
@@ -176,20 +184,20 @@ async function* breaksOff(bytes: Uint8Array, after: number): AsyncGenerator<Uint
 
 await test('ffmpeg: a download that breaks off fails, instead of giving the peaks of the part that arrived', async () => {
     await assert.rejects(generatePeaks(breaksOff(demoBytes, 1_000_000), { decoder }), (error: unknown) => {
-        assert.ok(error instanceof InvalidInputError)
+        assert.ok(error instanceof ReadFailedError)
         assert.equal((error.cause as Error).message, 'connection lost')
         return true
     })
 })
 
-await test('ffmpeg: a failing input of the decoder used directly is a DecodeFailedError', async () => {
+await test('ffmpeg: a failing input of the decoder used directly is a ReadFailedError', async () => {
     const chunks = decoder.decode({ bytes: breaksOff(demoBytes, 1_000_000) }, { format: 'mp3' })
     await assert.rejects(async () => {
         for await (const chunk of chunks) {
             assert.ok(chunk.sampleRate > 0)
         }
     }, (error: unknown) => {
-        assert.ok(error instanceof DecodeFailedError)
+        assert.ok(error instanceof ReadFailedError)
         assert.equal(error.message, 'reading the input failed')
         assert.equal((error.cause as Error).message, 'connection lost')
         return true
@@ -203,7 +211,7 @@ await test('ffmpeg: an mp4 download that breaks off leaves no temporary file', a
         const m4a = new Uint8Array(await readFile(m4aPath))
         const before = await temporaryEntries()
         await assert.rejects(generatePeaks(breaksOff(m4a, 20_000), { decoder }), (error: unknown) => {
-            assert.ok(error instanceof InvalidInputError)
+            assert.ok(error instanceof ReadFailedError)
             assert.equal((error.cause as Error).message, 'connection lost')
             return true
         })
@@ -228,11 +236,12 @@ await test('ffmpeg: aborting the decoder used directly rejects with an AbortErro
     }
 })
 
-await test('ffmpeg: a program that is not ffmpeg is a DecodeFailedError', async () => {
+await test('ffmpeg: a program that is not ffmpeg is a DecoderUnavailableError', async () => {
     // node prints its version for -v and exits with 0, no wav
     const notFfmpeg = ffmpegDecoder({ ffmpegPath: process.execPath })
     await assert.rejects(generatePeaks(demoTrackPath, { decoder: notFfmpeg }), (error: unknown) => {
-        assert.ok(error instanceof DecodeFailedError)
+        assert.ok(error instanceof DecoderUnavailableError)
+        assert.equal(error.fault, 'environment')
         assert.match(error.message, /output of ffmpeg/)
         return true
     })
@@ -272,7 +281,6 @@ await test('ffmpeg: error messages keep the end of a long error output', () => {
 await test('ffmpeg: exit codes are shown as signed numbers, windows reports them unsigned', () => {
     assert.equal(formatExitCode(3199971767), '-1094995529')
     assert.equal(formatExitCode(1), '1')
-    assert.equal(formatExitCode(null), 'none, ffmpeg was stopped by a signal')
 })
 
 await test('ffmpeg: the error message has the end of a long error output and a signed exit code', async () => {
@@ -298,4 +306,100 @@ await test('ffmpeg: the error message has the end of a long error output and a s
         spawnMock.mock.restore()
         syncBuiltinESMExports()
     }
+})
+
+await test('ffmpeg: ffmpeg stopped by a signal is a DecoderUnavailableError', async () => {
+    // a node.js process instead of ffmpeg, whose close reports the signal
+    // that killed it (an out of memory killer, a kill by hand)
+    const originalSpawn = childProcess.spawn
+    const spawnMock = mock.method(childProcess, 'spawn', (_command: string, _arguments: string[], options: childProcess.SpawnOptions) => {
+        const child = originalSpawn(process.execPath, ['-e', ''], options)
+        const emit = child.emit.bind(child)
+        child.emit = (event: string | symbol, ...values: unknown[]): boolean => event === 'close' ? emit(event, null, 'SIGKILL') : emit(event, ...values)
+        return child
+    })
+    syncBuiltinESMExports()
+    try {
+        await assert.rejects(generatePeaks(demoTrackPath, { decoder }), (error: unknown) => {
+            assert.ok(error instanceof DecoderUnavailableError)
+            assert.equal(error.decoder, 'ffmpeg')
+            assert.equal(error.fault, 'environment')
+            assert.match(error.message, /SIGKILL/)
+            return true
+        })
+    } finally {
+        spawnMock.mock.restore()
+        syncBuiltinESMExports()
+    }
+})
+
+await test('ffmpeg: a temporary file that can not be written is a DecoderUnavailableError', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const m4aPath = join(directory, 'sine.m4a')
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'aac', m4aPath])
+        const m4a = new Uint8Array(await readFile(m4aPath))
+        const cause = Object.assign(new Error('no space left on device'), { code: 'ENOSPC' })
+        const mkdtempMock = mock.method(fsPromises, 'mkdtemp', () => Promise.reject(cause))
+        syncBuiltinESMExports()
+        try {
+            await assert.rejects(generatePeaks(m4a, { decoder }), (error: unknown) => {
+                assert.ok(error instanceof DecoderUnavailableError)
+                assert.equal(error.fault, 'environment')
+                assert.equal(error.cause, cause)
+                return true
+            })
+        } finally {
+            mkdtempMock.mock.restore()
+            syncBuiltinESMExports()
+        }
+    })
+})
+
+await test('ffmpeg: aborting the decoder used directly while it writes the temporary file is an AbortError, the file gets removed', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const m4aPath = join(directory, 'sine.m4a')
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'aac', m4aPath])
+        const m4a = new Uint8Array(await readFile(m4aPath))
+        const before = await temporaryEntries()
+        const controller = new AbortController()
+        // sends slowly, the abort comes while the temporary file gets written
+        async function* slowly(): AsyncGenerator<Uint8Array> {
+            for (let offset = 0; offset < m4a.length; offset += 1000) {
+                yield m4a.slice(offset, offset + 1000)
+                controller.abort()
+                await setTimeout(20)
+            }
+        }
+        const chunks = decoder.decode({ bytes: slowly() }, { format: 'mp4', signal: controller.signal })
+        await assert.rejects(async () => {
+            for await (const chunk of chunks) {
+                assert.ok(chunk.sampleRate > 0)
+            }
+        }, { name: 'AbortError' })
+        assert.deepEqual(await temporaryEntries(), before)
+    })
+})
+
+await test('ffmpeg: a temporary directory that can not be removed neither loses the peaks nor hides the error', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const m4aPath = join(directory, 'sine.m4a')
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'aac', m4aPath])
+        const m4a = new Uint8Array(await readFile(m4aPath))
+        const before = await temporaryEntries()
+        // windows: a virus scanner holds the file, rm fails after its retries
+        const originalRm = fsPromises.rm
+        const rmMock = mock.method(fsPromises, 'rm', () => Promise.reject(Object.assign(new Error('resource busy or locked'), { code: 'EBUSY' })))
+        syncBuiltinESMExports()
+        try {
+            const result = await generatePeaks(m4a, { decoder, peaks: 10 })
+            assert.equal(result.peaks.length, 10)
+            await assert.rejects(generatePeaks(breaksOff(m4a, 2000), { decoder }), ReadFailedError)
+        } finally {
+            rmMock.mock.restore()
+            syncBuiltinESMExports()
+            for (const entry of (await temporaryEntries()).filter(name => !before.includes(name))) {
+                await originalRm(join(tmpdir(), entry), { recursive: true, force: true })
+            }
+        }
+    })
 })

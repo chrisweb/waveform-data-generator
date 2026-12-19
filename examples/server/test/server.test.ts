@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import { request as httpRequest } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
-import type { DecoderPlugin } from 'waveform-data-generator'
+import { DecodeFailedError, DecoderBugError, DecoderUnavailableError, type DecoderPlugin } from 'waveform-data-generator'
+import { builtinDecoder } from 'waveform-data-generator/builtin'
 import { createPeaksServer, type PeaksServerOptions } from '../src/server.ts'
 
 const audioDirectory = fileURLToPath(new URL('../../../demo/', import.meta.url))
@@ -17,7 +21,13 @@ await new Promise<void>((resolve) => {
 const origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`
 
 interface ErrorBody {
-    error: { code: string, message: string }
+    error: { code: string, fault: string, message: string }
+}
+
+/** The code and the fault of an error response. */
+async function errorOf(response: Response): Promise<{ code: string, fault: string }> {
+    const { error } = await response.json() as ErrorBody
+    return { code: error.code, fault: error.fault }
 }
 
 /** A 16-bit mono wav file at 44100 Hz. */
@@ -70,20 +80,20 @@ await test('example server: reads no file outside of its audio directory', async
     for (const file of ['../package.json', '..', '.hidden', '']) {
         const response = await fetch(`${origin}/peaks?file=${encodeURIComponent(file)}`)
         assert.equal(response.status, 400, file)
-        assert.equal((await response.json() as ErrorBody).error.code, 'ERR_INVALID_INPUT')
+        assert.deepEqual(await errorOf(response), { code: 'ERR_INVALID_INPUT', fault: 'input' })
     }
 })
 
 await test('example server: a missing file is a 404', async () => {
     const response = await fetch(`${origin}/peaks?file=missing.mp3`)
     assert.equal(response.status, 404)
-    assert.equal((await response.json() as ErrorBody).error.code, 'ERR_NOT_FOUND')
+    assert.deepEqual(await errorOf(response), { code: 'ERR_NOT_FOUND', fault: 'input' })
 })
 
 await test('example server: an invalid option is a 400', async () => {
     const response = await fetch(`${origin}/peaks?file=868276.ogg&peaks=0`)
     assert.equal(response.status, 400)
-    assert.equal((await response.json() as ErrorBody).error.code, 'ERR_INVALID_OPTION')
+    assert.deepEqual(await errorOf(response), { code: 'ERR_INVALID_OPTION', fault: 'input' })
 })
 
 await test('example server: returns the peaks of an uploaded file', async () => {
@@ -96,13 +106,13 @@ await test('example server: returns the peaks of an uploaded file', async () => 
 await test('example server: an upload that can not be decoded is a 422', async () => {
     const response = await fetch(`${origin}/peaks`, { method: 'POST', body: 'this is not audio' })
     assert.equal(response.status, 422)
-    assert.equal((await response.json() as ErrorBody).error.code, 'ERR_DECODE_FAILED')
+    assert.deepEqual(await errorOf(response), { code: 'ERR_DECODE_FAILED', fault: 'input' })
 })
 
 await test('example server: too few samples are a 422', async () => {
     const response = await fetch(`${origin}/peaks?peaks=200`, { method: 'POST', body: wav([1000, 2000, 3000]) })
     assert.equal(response.status, 422)
-    assert.equal((await response.json() as ErrorBody).error.code, 'ERR_NOT_ENOUGH_SAMPLES')
+    assert.deepEqual(await errorOf(response), { code: 'ERR_NOT_ENOUGH_SAMPLES', fault: 'input' })
 })
 
 await test('example server: other pages are a 404', async () => {
@@ -161,10 +171,10 @@ await test('example server: an upload larger than the limit is a 413, also witho
         for (const body of [wav(new Array<number>(1000).fill(1000)), new Uint8Array(2000).fill(1)]) {
             const withLength = await fetch(`${ownOrigin}/peaks`, { method: 'POST', body })
             assert.equal(withLength.status, 413)
-            assert.equal((await withLength.json() as ErrorBody).error.code, 'ERR_UPLOAD_TOO_LARGE')
+            assert.deepEqual(await errorOf(withLength), { code: 'ERR_UPLOAD_TOO_LARGE', fault: 'input' })
             const streamed = await fetch(`${ownOrigin}/peaks`, { method: 'POST', body: streamOf(body, 400), duplex: 'half' })
             assert.equal(streamed.status, 413)
-            assert.equal((await streamed.json() as ErrorBody).error.code, 'ERR_UPLOAD_TOO_LARGE')
+            assert.deepEqual(await errorOf(streamed), { code: 'ERR_UPLOAD_TOO_LARGE', fault: 'input' })
         }
         const small = await fetch(`${ownOrigin}/peaks?peaks=5`, { method: 'POST', body: streamOf(wav(new Array<number>(400).fill(1000)), 400), duplex: 'half' })
         assert.equal(small.status, 200)
@@ -220,4 +230,68 @@ await test('example server: the answer to a too large upload closes the connecti
         assert.equal(connection, 'close')
         await closed
     })
+})
+
+/** A decoder that throws the error as soon as it starts. */
+function throwing(error: unknown): DecoderPlugin {
+    return {
+        name: 'throwing',
+        canDecode: () => true,
+        // eslint-disable-next-line require-yield
+        decode: async function* () {
+            await Promise.resolve()
+            throw error
+        },
+    }
+}
+
+await test('example server: an unsupported format is a 415', async () => {
+    await withServer({ audioDirectory, decoders: [builtinDecoder()] }, async (ownOrigin) => {
+        const response = await fetch(`${ownOrigin}/peaks`, { method: 'POST', body: 'this is not audio' })
+        assert.equal(response.status, 415)
+        assert.deepEqual(await errorOf(response), { code: 'ERR_UNSUPPORTED_FORMAT', fault: 'input' })
+    })
+})
+
+await test('example server: the status follows the fault, also for codes the server does not name', async () => {
+    // the errors of a second copy of the package, like a plugin can bring
+    const copy = await import(new URL('../../../dist/errors.js?copy', import.meta.url).href) as typeof import('waveform-data-generator')
+    const cases: [unknown, number, { code: string, fault: string }][] = [
+        [new DecoderUnavailableError('throwing', 'ffmpeg was stopped'), 503, { code: 'ERR_DECODER_UNAVAILABLE', fault: 'environment' }],
+        [new DecoderBugError('throwing', 'a bug'), 500, { code: 'ERR_DECODER_BUG', fault: 'bug' }],
+        [new Error('a plain error'), 500, { code: 'ERR_DECODER_BUG', fault: 'bug' }],
+        [new copy.DecodeFailedError('throwing', 'damaged'), 422, { code: 'ERR_DECODE_FAILED', fault: 'input' }],
+        [new DecodeFailedError('throwing', 'damaged'), 422, { code: 'ERR_DECODE_FAILED', fault: 'input' }],
+    ]
+    for (const [thrown, status, expected] of cases) {
+        await withServer({ audioDirectory, decoders: [throwing(thrown)] }, async (ownOrigin) => {
+            const response = await fetch(`${ownOrigin}/peaks?file=868276.ogg`)
+            assert.equal(response.status, status, expected.code)
+            assert.deepEqual(await errorOf(response), expected)
+        })
+    }
+})
+
+await test('example server: a file of the audio directory that can not be read is a 503', { skip: process.platform !== 'win32' && process.getuid?.() === 0 ? 'root reads every file' : false }, async () => {
+    const lockedDirectory = await mkdtemp(join(tmpdir(), 'waveform-example-'))
+    const path = join(lockedDirectory, 'locked.wav')
+    await writeFile(path, wav([1000, 2000, 3000]))
+    try {
+        // stat works on such a file, opening it does not
+        if (process.platform === 'win32') {
+            execFileSync('icacls', [path, '/deny', '*S-1-1-0:(RD)'])
+        } else {
+            await chmod(path, 0)
+        }
+        await withServer({ audioDirectory: lockedDirectory }, async (ownOrigin) => {
+            const response = await fetch(`${ownOrigin}/peaks?file=locked.wav`)
+            assert.equal(response.status, 503)
+            assert.deepEqual(await errorOf(response), { code: 'ERR_READ_FAILED', fault: 'environment' })
+        })
+    } finally {
+        if (process.platform === 'win32') {
+            execFileSync('icacls', [path, '/remove:d', '*S-1-1-0'])
+        }
+        await rm(lockedDirectory, { recursive: true, force: true })
+    }
 })

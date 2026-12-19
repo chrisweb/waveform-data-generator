@@ -10,9 +10,12 @@ import { builtinDecoder } from '../src/decoders/builtin.js'
 import { ffmpegDecoder } from '../src/decoders/ffmpeg.js'
 import {
     DecodeFailedError,
-    InvalidInputError,
+    DecoderBugError,
+    InternalError,
+    InvalidArgumentError,
     InvalidOptionError,
     NoAudioError,
+    ReadFailedError,
     UnsupportedFormatError,
 } from '../src/errors.js'
 import { generatePeaks } from '../src/generate.js'
@@ -53,14 +56,24 @@ await test('generate: an empty input is a NoAudioError', async () => {
     assert.equal(decoder.calls, 0)
 })
 
-await test('generate: a missing or empty list of decoders is an InvalidOptionError', async () => {
+await test('generate: a missing or empty list of decoders is an InvalidArgumentError', async () => {
     for (const decoder of [[], undefined, { name: 'no methods' }]) {
         await assert.rejects(generatePeaks(wavBytes, { decoder: decoder as unknown as DecoderPlugin }), (error: unknown) => {
-            assert.ok(error instanceof InvalidOptionError)
-            assert.equal(error.option, 'decoder')
+            assert.ok(error instanceof InvalidArgumentError)
+            assert.equal(error.argument, 'decoder')
+            assert.equal(error.fault, 'bug')
             return true
         })
     }
+})
+
+await test('generate: a signal that is no AbortSignal is an InvalidArgumentError', async () => {
+    // a common mistake: the controller instead of its signal
+    await assert.rejects(generatePeaks(wavBytes, { decoder: fakeDecoder('wav', ['wav'], [steps]), signal: new AbortController() as unknown as AbortSignal }), (error: unknown) => {
+        assert.ok(error instanceof InvalidArgumentError)
+        assert.equal(error.argument, 'signal')
+        return true
+    })
 })
 
 await test('generate: invalid options get reported before the input gets read', async () => {
@@ -68,20 +81,23 @@ await test('generate: invalid options get reported before the input gets read', 
     await assert.rejects(generatePeaks(join(directory, 'missing.wav'), { decoder, peaks: 0 }), InvalidOptionError)
 })
 
-await test('generate: other errors of a decoder become a DecodeFailedError', async () => {
-    const cause = new Error('boom')
-    // eslint-disable-next-line require-yield
-    const failing = fakeDecoder('failing', ['wav'], async function* () {
-        await Promise.resolve()
-        throw cause
-    })
-    await assert.rejects(generatePeaks(wavBytes, { decoder: failing }), (error: unknown) => {
-        assert.ok(error instanceof DecodeFailedError)
-        assert.equal(error.decoder, 'failing')
-        assert.equal(error.cause, cause)
-        assert.match(error.message, /boom/)
-        return true
-    })
+await test('generate: other errors of a decoder become a DecoderBugError', async () => {
+    for (const [cause, text] of [[new Error('boom'), /boom/], ['a string', /a string/], [undefined, /undefined/]] as const) {
+        // eslint-disable-next-line require-yield
+        const failing = fakeDecoder('failing', ['wav'], async function* () {
+            await Promise.resolve()
+            // eslint-disable-next-line @typescript-eslint/only-throw-error -- a plugin can throw anything
+            throw cause
+        })
+        await assert.rejects(generatePeaks(wavBytes, { decoder: failing }), (error: unknown) => {
+            assert.ok(error instanceof DecoderBugError)
+            assert.equal(error.decoder, 'failing')
+            assert.equal(error.fault, 'bug')
+            assert.equal(error.cause, cause)
+            assert.match(error.message, text)
+            return true
+        })
+    }
     // eslint-disable-next-line require-yield
     const throwingText = fakeDecoder('text', ['wav'], async function* () {
         await Promise.resolve()
@@ -233,7 +249,7 @@ await test('generate: the file gets closed, also when the decoder does not read 
             }
             yield steps
         })
-        await assert.rejects(generatePeaks(wavPath, { decoder: failing }), DecodeFailedError)
+        await assert.rejects(generatePeaks(wavPath, { decoder: failing }), DecoderBugError)
         assert.equal(streams.length, 3)
         for (const stream of streams) {
             assert.ok(stream.destroyed, 'a file is still open')
@@ -282,7 +298,7 @@ await test('generate: a timeout stops decoding audio that is in memory', async (
     await assert.rejects(generatePeaks(demoBytes, { decoder: builtinDecoder(), signal: AbortSignal.timeout(100) }), { name: 'TimeoutError' })
 })
 
-await test('generate: errors while reading the input are an InvalidInputError', async () => {
+await test('generate: errors while reading the input are a ReadFailedError, chunks that are no bytes an InvalidArgumentError', async () => {
     const cause = new Error('the disk is gone')
     // eslint-disable-next-line require-yield
     const failing = async function* (): AsyncGenerator<Uint8Array> {
@@ -290,17 +306,22 @@ await test('generate: errors while reading the input are an InvalidInputError', 
         throw cause
     }
     await assert.rejects(generatePeaks(failing(), { decoder: fakeDecoder('wav', ['wav'], [steps]) }), (error: unknown) => {
-        assert.ok(error instanceof InvalidInputError)
+        assert.ok(error instanceof ReadFailedError)
+        assert.equal(error.fault, 'environment')
         assert.equal(error.cause, cause)
         return true
     })
     const text = async function* (): AsyncGenerator<string> {
         yield await Promise.resolve('RIFF....WAVE')
     }
-    await assert.rejects(generatePeaks(text() as unknown as AsyncIterable<Uint8Array>, { decoder: fakeDecoder('wav', ['wav'], [steps]) }), InvalidInputError)
+    await assert.rejects(generatePeaks(text() as unknown as AsyncIterable<Uint8Array>, { decoder: fakeDecoder('wav', ['wav'], [steps]) }), (error: unknown) => {
+        assert.ok(error instanceof InvalidArgumentError)
+        assert.equal(error.argument, 'input')
+        return true
+    })
 })
 
-await test('generate: a decoder whose canDecode fails is a DecodeFailedError', async () => {
+await test('generate: a decoder whose canDecode fails is a DecoderBugError', async () => {
     const cause = new Error('canDecode is broken')
     const broken: DecoderPlugin = {
         name: 'broken',
@@ -310,17 +331,17 @@ await test('generate: a decoder whose canDecode fails is a DecodeFailedError', a
         decode: () => fakeDecoder('x', [], [steps]).decode({ bytes: stalling(textBytes) }, { format: undefined }),
     }
     await assert.rejects(generatePeaks(wavBytes, { decoder: broken }), (error: unknown) => {
-        assert.ok(error instanceof DecodeFailedError)
+        assert.ok(error instanceof DecoderBugError)
         assert.equal(error.decoder, 'broken')
         assert.equal(error.cause, cause)
         return true
     })
 })
 
-await test('generate: no options is an InvalidOptionError', async () => {
+await test('generate: no options is an InvalidArgumentError, the decoder is missing', async () => {
     await assert.rejects(generatePeaks(wavBytes, undefined as unknown as GeneratePeaksOptions), (error: unknown) => {
-        assert.ok(error instanceof InvalidOptionError)
-        assert.equal(error.option, 'decoder')
+        assert.ok(error instanceof InvalidArgumentError)
+        assert.equal(error.argument, 'decoder')
         return true
     })
 })
@@ -344,4 +365,62 @@ await test('generate: random bytes behind an id3 tag are a DecodeFailedError of 
         assert.equal(error.decoder, 'ffmpeg')
         return true
     })
+})
+
+await test('generate: a decoder that yields audio of the wrong shape is a DecoderBugError, not the input', async () => {
+    const wrongShapes = [
+        { channelData: [Float32Array.from([0.1, 0.2]), Float32Array.from([0.1])], sampleRate: 2 },
+        // one channel instead of a list of channels
+        { channelData: Float32Array.from([0.1, 0.2]), sampleRate: 2 },
+        { channelData: [null], sampleRate: 2 },
+        null,
+    ]
+    for (const chunk of wrongShapes) {
+        const wrongShape = fakeDecoder('wrong shape', ['wav'], [chunk as unknown as DecodedChunk])
+        await assert.rejects(generatePeaks(wavBytes, { decoder: wrongShape, peaks: 1 }), (error: unknown) => {
+            assert.ok(error instanceof DecoderBugError, String(error))
+            assert.equal(error.decoder, 'wrong shape')
+            assert.equal(error.fault, 'bug')
+            return true
+        })
+    }
+})
+
+await test('generate: samples that are not numbers from a decoder are a DecodeFailedError, damaged audio', async () => {
+    const damaged = fakeDecoder('damaged', ['wav'], [{ channelData: [Float32Array.from([0.1, Number.NaN])], sampleRate: 2 }])
+    await assert.rejects(generatePeaks(wavBytes, { decoder: damaged, peaks: 1 }), (error: unknown) => {
+        assert.ok(error instanceof DecodeFailedError)
+        assert.equal(error.decoder, 'damaged')
+        assert.equal(error.fault, 'input')
+        return true
+    })
+})
+
+await test('generate: the errors of a plugin pass through, also from another copy of the package', async () => {
+    const copy = await import(new URL('../src/errors.js?copy', import.meta.url).href) as typeof import('../src/errors.js')
+    for (const thrown of [new UnsupportedFormatError('ogg', ['own']), new copy.UnsupportedFormatError('ogg', ['own'])]) {
+        // eslint-disable-next-line require-yield
+        const plugin = fakeDecoder('own', ['wav'], async function* () {
+            await Promise.resolve()
+            throw thrown
+        })
+        await assert.rejects(generatePeaks(wavBytes, { decoder: plugin }), (error: unknown) => error === thrown)
+    }
+})
+
+await test('generate: an unexpected error is an InternalError, an abort still rejects with its reason', async () => {
+    const cause = new TypeError('boom')
+    const hostile = new Proxy({}, {
+        has() {
+            throw cause
+        },
+    })
+    await assert.rejects(generatePeaks(hostile as AsyncIterable<Uint8Array>, { decoder: fakeDecoder('wav', ['wav'], [steps]) }), (error: unknown) => {
+        assert.ok(error instanceof InternalError)
+        assert.equal(error.fault, 'bug')
+        assert.equal(error.cause, cause)
+        return true
+    })
+    const reason = new Error('stop')
+    await assert.rejects(generatePeaks(wavBytes, { decoder: fakeDecoder('wav', ['wav'], [steps]), signal: AbortSignal.abort(reason) }), (error: unknown) => error === reason)
 })

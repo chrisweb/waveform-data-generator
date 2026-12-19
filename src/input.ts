@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DownloadFailedError, InvalidInputError } from './errors.js'
+import { DownloadFailedError, InvalidArgumentError, InvalidInputError, ReadFailedError } from './errors.js'
 import type { AudioInput, EncodedAudio } from './types.js'
 
 // bytes in memory get passed on in slices (no copies), so that decoders
@@ -19,8 +19,17 @@ function isAsyncIterable(input: unknown): input is AsyncIterable<Uint8Array> {
     return typeof input === 'object' && input !== null && Symbol.asyncIterator in input
 }
 
-function cannotBeRead(path: string, error: unknown): InvalidInputError {
-    return new InvalidInputError(`the file ${path} can not be read (${String((error as NodeJS.ErrnoException).code)})`, { cause: error })
+/** The path of a file: URL; an encoded slash, or a host on POSIX, name no file path. */
+function filePathOf(url: URL): string {
+    try {
+        return fileURLToPath(url)
+    } catch (error) {
+        throw new InvalidInputError(`the URL ${url.href} names no file path`, { cause: error })
+    }
+}
+
+function cannotBeRead(path: string, error: unknown): ReadFailedError {
+    return new ReadFailedError(`the file ${path} can not be read (${String((error as NodeJS.ErrnoException).code)})`, { cause: error })
 }
 
 async function openFile(filePath: string, signal: AbortSignal | undefined): Promise<EncodedAudio> {
@@ -30,6 +39,10 @@ async function openFile(filePath: string, signal: AbortSignal | undefined): Prom
         isFile = (await stat(path)).isFile()
     } catch (error) {
         const code = (error as NodeJS.ErrnoException).code
+        // the path can not name a file: too long, a loop of links, a NUL character
+        if (code === 'ENAMETOOLONG' || code === 'ELOOP' || code === 'ERR_INVALID_ARG_VALUE') {
+            throw new InvalidInputError(`${path} is no valid file path (${code})`, { cause: error })
+        }
         // ENOTDIR: a part of the path is a file
         if (code !== 'ENOENT' && code !== 'ENOTDIR') {
             throw cannotBeRead(path, error)
@@ -82,7 +95,7 @@ export async function openInput(input: AudioInput, signal?: AbortSignal): Promis
     }
     if (input instanceof URL) {
         if (input.protocol === 'file:') {
-            return openFile(fileURLToPath(input), signal)
+            return openFile(filePathOf(input), signal)
         }
         if (input.protocol === 'http:' || input.protocol === 'https:') {
             return download(input, signal)
@@ -101,7 +114,7 @@ export async function openInput(input: AudioInput, signal?: AbortSignal): Promis
     if (isAsyncIterable(input)) {
         return { bytes: input }
     }
-    throw new InvalidInputError('the input has to be a file path, a URL, bytes, a Blob or a stream of bytes')
+    throw new InvalidArgumentError('input', 'the input has to be a file path, a URL, bytes, a Blob or a stream of bytes')
 }
 
 /**

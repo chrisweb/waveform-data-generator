@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFloatWavStream } from '../src/decoders/wav-stream.js'
-import { DecodeFailedError } from '../src/errors.js'
+import { DecoderUnavailableError } from '../src/errors.js'
 import type { DecodedChunk } from '../src/types.js'
 import { chunksOf } from './helpers.js'
 
@@ -54,15 +54,16 @@ await test('wav-stream: skips the chunks before the data', async () => {
     assert.deepEqual(joined(chunks, 1), [-0.5])
 })
 
-await test('wav-stream: anything but 32-bit float samples is a DecodeFailedError', async () => {
+await test('wav-stream: anything but 32-bit float samples is a DecoderUnavailableError, ffmpeg did not do its work', async () => {
     const integerSamples = new Uint8Array(ffmpegHeader)
     integerSamples[20] = 0x01
     const sixteenBits = new Uint8Array(ffmpegHeader)
     sixteenBits[34] = 0x10
     for (const stream of [integerSamples, sixteenBits]) {
         await assert.rejects(read(stream, 7), (error: unknown) => {
-            assert.ok(error instanceof DecodeFailedError)
+            assert.ok(error instanceof DecoderUnavailableError)
             assert.equal(error.decoder, 'ffmpeg')
+            assert.equal(error.fault, 'environment')
             return true
         })
     }
@@ -76,11 +77,11 @@ await test('wav-stream: the extensible format with float samples is accepted', a
     assert.deepEqual(joined(chunks, 0), [0.5])
 })
 
-await test('wav-stream: a stream that is not a wav or that ends early is a DecodeFailedError', async () => {
+await test('wav-stream: a stream that is not a wav or that ends early is a DecoderUnavailableError', async () => {
     const notWav = new TextEncoder().encode('Invalid data found when processing input')
     const endsInHeader = new Uint8Array(ffmpegHeader.slice(0, 30))
     const dataBeforeFormat = new Uint8Array([...ffmpegHeader.slice(0, 12), ...hex('64 61 74 61 ff ff ff ff')])
     for (const stream of [notWav, endsInHeader, dataBeforeFormat, new Uint8Array(0)]) {
-        await assert.rejects(read(stream, 4), DecodeFailedError)
+        await assert.rejects(read(stream, 4), DecoderUnavailableError)
     }
 })

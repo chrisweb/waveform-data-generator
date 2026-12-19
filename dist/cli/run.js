@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util';
 import { builtinDecoder } from '../decoders/builtin.js';
 import { ffmpegDecoder } from '../decoders/ffmpeg.js';
-import { InvalidOptionError, WaveformError } from '../errors.js';
+import { WaveformError } from '../errors.js';
 import { generatePeaks } from '../generate.js';
 import { translateLegacyArguments } from './legacy.js';
 import { loadPlugin, PluginError } from './plugins.js';
@@ -25,7 +25,10 @@ loudest peak. Runs server-side only (Node.js).
   --help                  this help
   --version               the version
 
-Exit codes: 0 success, 1 the peaks could not be computed, 2 invalid usage.
+Exit codes: 0 success, 1 the input (a missing, damaged or unsupported file),
+2 invalid usage, 3 the environment (ffmpeg, permissions, the network: fixing
+the setup or retrying may help), 4 a bug (in a plugin or in
+waveform-data-generator).
 `;
 /** A usage error: exit code 2. */
 class UsageError extends Error {
@@ -138,16 +141,35 @@ export async function runCli(argv, io, version) {
         return 0;
     }
     catch (error) {
-        if (error instanceof UsageError || error instanceof PluginError || error instanceof InvalidOptionError) {
+        const exitCode = exitCodeOf(error);
+        if (exitCode === 2) {
             io.stderr.write(`${error.message}\n${usage}\n`);
-            return 2;
         }
-        if (error instanceof WaveformError) {
+        else if (error instanceof WaveformError) {
             io.stderr.write(`${error.code}: ${error.message}\n`);
-            return 1;
         }
-        io.stderr.write(`${String(error)}\n`);
-        return 1;
+        else {
+            io.stderr.write(`${String(error)}\n`);
+        }
+        return exitCode;
     }
+}
+const exitCodes = { input: 1, environment: 3, bug: 4 };
+/**
+ * The exit code says whose problem it is: 2 invalid usage, then the fault
+ * of the error (1 the input, 3 the environment, 4 a bug); anything that is
+ * no error of this package (of any copy) is a bug.
+ */
+function exitCodeOf(error) {
+    if (error instanceof UsageError || error instanceof PluginError) {
+        return 2;
+    }
+    if (!(error instanceof WaveformError)) {
+        return 4;
+    }
+    if (error.code === 'ERR_INVALID_OPTION') {
+        return 2;
+    }
+    return exitCodes[error.fault];
 }
 //# sourceMappingURL=run.js.map

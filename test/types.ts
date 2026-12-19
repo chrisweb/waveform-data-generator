@@ -2,11 +2,13 @@
 // published types allow every documented use and reject the wrong ones
 import {
     computePeaks,
+    DecodeFailedError,
     generatePeaks,
     WaveformError,
     type ChannelMode,
     type DecoderPlugin,
     type ErrorCode,
+    type ErrorFault,
     type PeaksResult,
 } from 'waveform-data-generator'
 import { builtinDecoder } from 'waveform-data-generator/builtin'
@@ -64,6 +66,13 @@ export async function usage(mode: ChannelMode): Promise<void> {
     } catch (error) {
         if (error instanceof WaveformError) {
             expectType<ErrorCode>(error.code)
+            expectType<ErrorFault>(error.fault)
         }
+        // instanceof of a subclass narrows to the subclass
+        if (error instanceof DecodeFailedError) {
+            expectType<string>(error.decoder)
+        }
+        // @ts-expect-error a fault is input, environment or bug
+        expectType<ErrorFault>('user')
     }
 }

@@ -1,4 +1,4 @@
-import { DecodeFailedError } from '../errors.js'
+import { DecoderUnavailableError } from '../errors.js'
 import type { DecodedChunk } from '../types.js'
 
 interface WavHeader {
@@ -14,7 +14,9 @@ function text(bytes: Uint8Array, offset: number): string {
 }
 
 function fail(message: string): never {
-    throw new DecodeFailedError('ffmpeg', `the output of ffmpeg ${message}`)
+    // only reached when ffmpeg succeeded (a failed ffmpeg's explanation wins):
+    // the program is no ffmpeg, or ffmpeg did not do its work
+    throw new DecoderUnavailableError('ffmpeg', `the output of ffmpeg ${message}`)
 }
 
 /**

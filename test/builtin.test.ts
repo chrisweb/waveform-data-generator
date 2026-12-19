@@ -83,13 +83,17 @@ await test('builtin: a wav without samples is a NoAudioError', async () => {
     await assert.rejects(generatePeaks(createWav([[]]), { decoder }), NoAudioError)
 })
 
-await test('builtin: a wav in a format the decoder does not know is a DecodeFailedError', async () => {
+await test('builtin: a wav in a format the decoder does not know is a DecodeFailedError of the builtin decoder', async () => {
     const wav = createWav([[1, 2, 3, 4]])
     // format code 0x63 instead of 1 (pcm)
     new DataView(wav.buffer).setUint16(20, 0x63, true)
     await assert.rejects(generatePeaks(wav, { decoder }), (error: unknown) => {
         assert.ok(error instanceof DecodeFailedError)
         assert.equal(error.decoder, 'builtin')
+        assert.equal(error.fault, 'input')
+        // the error of @audio/decode-wav
+        assert.ok(error.cause instanceof Error)
+        assert.match(error.message, /^the wav data can not be decoded: /)
         return true
     })
 })
