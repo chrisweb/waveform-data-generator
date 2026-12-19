@@ -347,3 +347,11 @@ await test('cli: loads plugins from paths like require.resolve, and a package fr
         }
     })
 })
+
+await test('cli: the help in the README is the help of the command line', async () => {
+    const help = await cli(['--help'])
+    const readme = await readFile(join(rootDirectory, 'README.md'), 'utf8')
+    // the block of the README that starts with the usage line
+    const block = /```text\n(usage: waveform-data-generator[\s\S]*?)```/.exec(readme)?.[1]
+    assert.equal(block, help.stdout)
+})
