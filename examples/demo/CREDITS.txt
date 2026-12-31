@@ -1,0 +1,13 @@
+Song: Athena
+Album: White Bat XXV
+Artist: Karl Casey @ White Bat Audio
+Source: https://karlcasey.bandcamp.com/track/athena
+License: https://creativecommons.org/licenses/by/4.0/
+File: athena_karl_casey.mp3
+Changes: converted to a smaller file (mp3, 112 kbit/s, without the cover image)
+
+The files in peaks/ are the peaks of this file, computed with
+waveform-data-generator (npm run demo-peaks).
+
+The song is not part of the npm package, and the license of the library (MIT)
+does not apply to it.

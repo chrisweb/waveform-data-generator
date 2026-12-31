@@ -1,0 +1,50 @@
+name: Demo page
+
+# publishes examples/demo on GitHub Pages: from beta until version 2 is stable,
+# then change the branch to main (and in the settings of the repository the
+# branch that is allowed to deploy to the github-pages environment)
+on:
+  push:
+    branches: [beta]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+# two jobs: github does not always list a new artifact right away, a publish step
+# directly behind the upload did not find it. When publishing fails, run only
+# the failed job again (a second upload in the same run can not be published)
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      # the page draws with waveform-visualizer, a dev dependency
+      - run: npm ci
+      - run: npm run demo-build
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: .demo-build
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

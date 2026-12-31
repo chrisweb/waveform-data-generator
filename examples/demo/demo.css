@@ -1,0 +1,289 @@
+/* no nesting, no color-mix() and no light-dark() in here: the page has to work
+   on an iPhone with iOS 16 */
+
+:root {
+    color-scheme: light;
+    --page: #f6f1ff;
+    --sky: #e2d5ff;
+    --text: #24113f;
+    --quiet: #5c4781;
+    --line: #c9b6ee;
+    --action: #6a10bd;
+    --on-action: #ffffff;
+    --played-top: #5a0fa8;
+    --played-bottom: #a80f5c;
+    --upcoming-top: #9359e6;
+    --upcoming-bottom: #dd4f95;
+}
+
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #1c0f33;
+    --sky: #34176b;
+    --text: #f3ecff;
+    --quiet: #bfaee2;
+    --line: #4c3580;
+    --action: #ffd319;
+    --on-action: #1c0f33;
+    --played-top: #ffd319;
+    --played-bottom: #ff901f;
+    --upcoming-top: #f222ff;
+    --upcoming-bottom: #ff2975;
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+body {
+    margin: 0;
+    background: var(--page);
+    color: var(--text);
+    font: 1rem/1.5 "Avenir Next", Avenir, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", sans-serif;
+    -webkit-text-size-adjust: 100%;
+}
+
+a {
+    color: inherit;
+    text-underline-offset: 0.2em;
+}
+
+:focus-visible {
+    outline: 3px solid var(--action);
+    outline-offset: 3px;
+}
+
+/* the sky: everything above the line of the waveform */
+
+.top,
+h1 {
+    margin: 0;
+    padding-inline: clamp(1rem, 4vw, 3.5rem);
+    background: var(--sky);
+}
+
+.top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 1rem;
+    padding-block: 1.25rem;
+}
+
+.name {
+    margin: 0;
+    font-weight: 600;
+}
+
+.top nav {
+    display: flex;
+    gap: 1.25rem;
+}
+
+h1 {
+    padding-block: clamp(1.5rem, 6vw, 4.5rem) clamp(2rem, 5vw, 3.5rem);
+    font-size: clamp(1.9rem, 5.2vw, 4rem);
+    font-weight: 700;
+    line-height: 1.08;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+}
+
+.horizon {
+    /* demo.js sets where the line of the waveform is */
+    background: linear-gradient(var(--sky) var(--horizon, 60%), var(--page) var(--horizon, 60%));
+}
+
+.container {
+    margin-inline: auto;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+canvas {
+    display: block;
+    cursor: pointer;
+}
+
+canvas:focus-visible {
+    outline-offset: -3px;
+}
+
+/* the ground */
+
+.player,
+.workbench,
+.projects {
+    padding-inline: clamp(1rem, 4vw, 3.5rem);
+}
+
+.player {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.25rem;
+    padding-block: 1.5rem;
+}
+
+.player p {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.hint {
+    color: var(--quiet);
+    font-size: 0.9375rem;
+}
+
+button {
+    min-height: 2.75rem;
+    padding: 0.5rem 1.5rem;
+    border: 0;
+    border-radius: 2rem;
+    background: var(--action);
+    color: var(--on-action);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+#play {
+    min-width: 6.5rem;
+}
+
+.quiet {
+    padding-inline: 1rem;
+    background: transparent;
+    color: inherit;
+    box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.workbench {
+    display: grid;
+    gap: 3rem clamp(2rem, 5vw, 5rem);
+    padding-block: 2rem 5rem;
+}
+
+form {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+    gap: 2.5rem clamp(1.5rem, 3vw, 3rem);
+    align-content: start;
+}
+
+fieldset {
+    display: grid;
+    gap: 1rem;
+    align-content: start;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+legend {
+    margin-bottom: 0.75rem;
+    padding: 0;
+}
+
+legend,
+h2 {
+    font-size: 1.25rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+}
+
+select {
+    accent-color: var(--action);
+    font: inherit;
+}
+
+select {
+    display: block;
+    width: 100%;
+    margin: 0.35rem 0 0;
+}
+
+select {
+    min-height: 2.5rem;
+    padding: 0.35rem 0.6rem;
+    border: 1px solid var(--line);
+    border-radius: 0.4rem;
+    background: var(--page);
+    color: inherit;
+}
+
+fieldset .hint {
+    margin: 0;
+}
+
+.code {
+    min-width: 0;
+}
+
+.code-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+}
+
+h2 {
+    margin: 0;
+}
+
+pre {
+    margin: 0;
+    padding: 1.25rem;
+    overflow-x: auto;
+    border-radius: 0.4rem;
+    background: var(--sky);
+    font-size: 0.875rem;
+    line-height: 1.6;
+}
+
+code {
+    font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+}
+
+.projects {
+    padding-block: 1rem 3.5rem;
+}
+
+.projects h2 {
+    margin: 0 0 1rem;
+}
+
+.projects ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    gap: 1.5rem clamp(1.5rem, 3vw, 3rem);
+    max-width: 60rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.projects p {
+    margin: 0.25rem 0 0;
+    color: var(--quiet);
+}
+
+@media (min-width: 62rem) {
+    .workbench {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 30rem);
+    }
+
+    .code {
+        position: sticky;
+        top: 1.5rem;
+        align-self: start;
+    }
+}

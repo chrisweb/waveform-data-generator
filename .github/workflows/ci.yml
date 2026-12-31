@@ -60,3 +60,22 @@ jobs:
         if: matrix.node != 20
         working-directory: examples/server
         run: npm run typecheck && npm test
+
+  demo:
+    name: Demo page
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      # the page shows peaks generated ahead of time, they have to be what the
+      # package computes (with the builtin decoder, no ffmpeg needed)
+      - name: Verify that the peaks of the demo page are up to date
+        run: npm run demo-peaks -- --check
+      - name: Install the Playwright browsers
+        run: npx playwright install --with-deps chromium firefox webkit
+      - run: npm run test-demo

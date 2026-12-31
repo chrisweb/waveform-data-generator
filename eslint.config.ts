@@ -2,12 +2,14 @@ import eslintPlugin from '@eslint/js'
 import { defineConfig, globalIgnores } from 'eslint/config'
 import { configs as tseslintConfigs } from 'typescript-eslint'
 import stylisticPlugin from '@stylistic/eslint-plugin'
+import globals from 'globals'
 
 export default defineConfig(
     globalIgnores([
         'coverage/',
         'dist/',
         '.test-build/',
+        '.demo-build/',
         '.superpowers/',
         // local plans and design documents, not part of the project
         'plans/',
@@ -63,6 +65,26 @@ export default defineConfig(
             'prefer-const': 'error',
             'no-var': 'error',
             'eqeqeq': 'error',
+        },
+    },
+    {
+        // the demo page runs in browsers
+        name: 'custom/demo-page',
+        files: ['examples/demo/**/*.js'],
+        languageOptions: {
+            globals: globals.browser,
+        },
+    },
+    {
+        // the tests of the demo page run in Node.js, the functions they give to
+        // page.evaluate() in the page
+        name: 'custom/demo-tests',
+        files: ['test/demo/**/*.js', 'scripts/**/*.js'],
+        languageOptions: {
+            globals: {
+                ...globals.node,
+                ...globals.browser,
+            },
         },
     },
     {
