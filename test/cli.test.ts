@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import childProcess, { execFile, execFileSync } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { syncBuiltinESMExports } from 'node:module'
 import test, { mock } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { runCli } from '../src/cli/run.js'
+import { ignoreBrokenPipe, runCli } from '../src/cli/run.js'
 import { assertPeaksClose, chunksOf, createWav, demoTrackPath, mockFetch, readFixturePeaks, withTemporaryDirectory } from './helpers.js'
 
 const rootDirectory = fileURLToPath(new URL('../../', import.meta.url))
@@ -360,4 +361,50 @@ await test('cli: the help in the README is the help of the command line', async 
     // the block of the README that starts with the usage line
     const block = /```text\n(usage: waveform-data-generator[\s\S]*?)```/.exec(readme)?.[1]
     assert.equal(block, help.stdout)
+})
+
+await test('cli: output that nobody reads anymore is no error, like a pipe into head', async () => {
+    const child = childProcess.spawn(process.execPath, [join(rootDirectory, '.test-build/src/cli/main.js'), demoTrackPath, '--peaks', '5'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    // the reader stops before the peaks come: writing them is a broken pipe (EPIPE)
+    child.stdout.destroy()
+    let stderr = ''
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', (data: string) => {
+        stderr += data
+    })
+    const [code] = await once(child, 'close') as [number | null]
+    assert.equal(stderr, '')
+    assert.equal(code, 0)
+})
+
+await test('cli: only a broken pipe of stdout is no error', () => {
+    assert.doesNotThrow(() => {
+        ignoreBrokenPipe(Object.assign(new Error('broken pipe'), { code: 'EPIPE' }))
+    })
+    assert.throws(() => {
+        ignoreBrokenPipe(Object.assign(new Error('bad file descriptor'), { code: 'EBADF' }))
+    }, /bad file descriptor/)
+})
+
+await test('cli: a package.json that can not be read while looking for a plugin is an invalid usage', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        // the package.json of the project the command line runs in, and the one of a plugin package
+        const project = join(directory, 'project')
+        await mkdir(project, { recursive: true })
+        await installPlugin(directory, 'broken-json-plugin', {}, 'index.js')
+        await writeFile(join(directory, 'node_modules', 'broken-json-plugin', 'package.json'), '{ "name": "broken-json-plugin", ')
+        const originalDirectory = process.cwd()
+        process.chdir(project)
+        try {
+            for (const [content, name] of [['{ not json', 'some-plugin'], ['null', 'some-plugin'], ['{}', 'broken-json-plugin']]) {
+                await writeFile(join(project, 'package.json'), String(content))
+                const { code, stderr } = await cli([demoTrackPath, '--plugin', String(name)])
+                assert.equal(code, 2, `${String(content)}: ${stderr}`)
+                assert.match(stderr, /package\.json/)
+                assert.match(stderr, /usage: waveform-data-generator/)
+            }
+        } finally {
+            process.chdir(originalDirectory)
+        }
+    })
 })

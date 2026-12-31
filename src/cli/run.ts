@@ -102,6 +102,17 @@ function inputFor(argument: string, io: CliIo): AudioInput {
     return argument
 }
 
+/**
+ * For the error event of stdout: the program that reads the output can stop
+ * early (a pipe into head), output nobody reads anymore is no error; any other
+ * error of stdout still is.
+ */
+export function ignoreBrokenPipe(error: NodeJS.ErrnoException): void {
+    if (error.code !== 'EPIPE') {
+        throw error
+    }
+}
+
 /** Runs the command line interface, returns the exit code. */
 export async function runCli(argv: readonly string[], io: CliIo, version: string): Promise<number> {
     try {

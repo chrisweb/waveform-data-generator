@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import fsPromises, { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
-import test from 'node:test'
+import test, { mock } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { DecodeFailedError, DecoderBugError, DecoderUnavailableError, type DecoderPlugin } from 'waveform-data-generator'
 import { builtinDecoder } from 'waveform-data-generator/builtin'
@@ -303,4 +304,23 @@ await test('example server: an error with a fault this version does not know is 
         assert.equal(response.status, 500)
         assert.deepEqual(await errorOf(response), { code: 'ERR_DECODE_FAILED', fault: 'unheard of' })
     })
+})
+
+await test('example server: an audio directory that can not be read is a 503, not a missing file', async () => {
+    // the server can not look into its audio directory (no permission)
+    const originalStat = fsPromises.stat
+    const statMock = mock.method(fsPromises, 'stat', (path: string, ...rest: unknown[]) => path.endsWith('868276.ogg') ?
+        Promise.reject(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })) :
+        (originalStat as (...values: unknown[]) => Promise<unknown>)(path, ...rest))
+    syncBuiltinESMExports()
+    try {
+        await withServer({ audioDirectory }, async (ownOrigin) => {
+            const response = await fetch(`${ownOrigin}/peaks?file=868276.ogg`)
+            assert.equal(response.status, 503)
+            assert.deepEqual(await errorOf(response), { code: 'ERR_READ_FAILED', fault: 'environment' })
+        })
+    } finally {
+        statMock.mock.restore()
+        syncBuiltinESMExports()
+    }
 })
