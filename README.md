@@ -272,8 +272,8 @@ Its [README](examples/server/README.md) has the endpoints and the statuses of it
 
 ## Related projects
 
-- [waveform-visualizer](https://github.com/chrisweb/waveform-visualizer) draws the peaks of this library on a canvas, in the browser, and lets people seek in them
-- [web-audio-api-player](https://github.com/chrisweb/web-audio-api-player) plays songs in the browser, tells the waveform how far they are, and goes to the position somebody clicks on
+- [waveform-visualizer](https://github.com/chrisweb/waveform-visualizer) draws the peaks of this library on a canvas, in the browser, and lets people seek in them, [demo page](https://chrisweb.github.io/waveform-visualizer/)
+- [web-audio-api-player](https://github.com/chrisweb/web-audio-api-player) plays songs in the browser, tells the waveform how far they are, and goes to the position somebody clicks on, [demo page](https://chrisweb.github.io/web-audio-api-player/)
 
 ## Known limitations
 

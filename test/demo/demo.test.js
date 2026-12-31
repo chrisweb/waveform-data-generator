@@ -179,7 +179,8 @@ for (const name of names) {
             assert.equal(await credit.locator('a').first().getAttribute('href'), 'https://karlcasey.bandcamp.com/track/athena')
             assert.equal(await credit.locator('a[rel="license"]').getAttribute('href'), 'https://creativecommons.org/licenses/by/4.0/')
             const projects = await page.locator('.projects a').evaluateAll(links => links.map(link => link.href))
-            assert.deepEqual(projects, ['https://github.com/chrisweb/waveform-visualizer', 'https://github.com/chrisweb/web-audio-api-player'])
+            // the repository and the demo page of each one
+            assert.deepEqual(projects, ['https://github.com/chrisweb/waveform-visualizer', 'https://chrisweb.github.io/waveform-visualizer/', 'https://github.com/chrisweb/web-audio-api-player', 'https://chrisweb.github.io/web-audio-api-player/'])
             await context.close()
         })
 
