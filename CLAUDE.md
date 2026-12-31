@@ -11,10 +11,11 @@ A TypeScript library and CLI, published on npm, that computes waveform peaks (in
 - `npm run lint` / `npm run lint-fix`: ESLint (typescript-eslint strictTypeChecked + stylisticTypeChecked, @stylistic), `--max-warnings 0`; it also type-checks `examples/server`, whose dependencies have to be installed (`npm ci` in `examples/server`)
 - `node dist/cli/main.js demo/868276.ogg --format text`: run the CLI on the demo song
 - in `examples/server` (Node.js 22.18+, runs the TypeScript directly): `npm start`, `npm run typecheck`, `npm test`
+- the demo page (`examples/demo`): `npm run demo-peaks` generates its peaks with the package (`-- --check` only compares, CI runs that), `npm run demo-build` copies the page and waveform-visualizer's `dist/` into `.demo-build/`, `npm run test-demo` tests it with Playwright in Chromium, Firefox and WebKit
 
 ffmpeg must be on the PATH for the tests. `dist/` is committed: `npm test` empties and rebuilds it, commit it with the sources (CI fails when it does not match, new files included). The package also contains `src/`, the sources the source maps point to.
 
-CI (`.github/workflows/ci.yml`) runs lint and tests on Node 20, 22, 24, 26 (Linux) and 26 (Windows), checks `dist/` on Linux and runs the example's tests on Node 22+. On Linux it downloads a static ffmpeg build from the GitHub releases of BtbN/FFmpeg-Builds, because installing the Ubuntu package sometimes took up to half an hour; Windows uses `choco`. Node 20 is the oldest version the dependencies support (ESLint 10, c8 12 need 20.19); `@types/node` stays on 20.x so the code only uses Node 20 APIs. Keep supporting old versions for as long as the dependencies allow.
+CI (`.github/workflows/ci.yml`) runs lint and tests on Node 20, 22, 24, 26 (Linux) and 26 (Windows), checks `dist/` on Linux and runs the example's tests on Node 22+; a job of its own checks the peaks of the demo page and tests the page in the three browsers of Playwright. On Linux it downloads a static ffmpeg build from the GitHub releases of BtbN/FFmpeg-Builds, because installing the Ubuntu package sometimes took up to half an hour; Windows uses `choco`. Node 20 is the oldest version the dependencies support (ESLint 10, c8 12 need 20.19); `@types/node` stays on 20.x so the code only uses Node 20 APIs. Keep supporting old versions for as long as the dependencies allow.
 
 ## Releases
 
@@ -57,7 +58,8 @@ Three entry points (`exports` in package.json): `.` (`src/index.ts`: `generatePe
 
 ## Things to know
 
-- There is no browser support and no client: the demo that draws and plays a waveform is `examples/simple-waveform` in the waveform-visualizer repo. `examples/server` is a standalone example of the library, not published.
+- There is no browser support and no client. `examples/server` is a standalone example of the library, not published.
+- The demo page (`examples/demo`, published on GitHub Pages by `.github/workflows/demo.yml` from `beta` until 2.0.0 is stable) shows peaks generated ahead of time, one JSON file per setting in `examples/demo/peaks/`: they never get computed in the browser. Regenerate them (`npm run demo-peaks`) when the algorithm changes, CI fails otherwise. The song is "Athena" by Karl Casey (CC BY 4.0, `examples/demo/CREDITS.txt`), its credit stays visible on the page. The page has to work on iOS 16: no css nesting, `light-dark()` or `color-mix()`. Its look comes from the demo page of waveform-visualizer.
 - `demo/868276.ogg` contains MP3 audio; the format is detected by the content, never the extension.
 - `src/types.ts` only holds types (it is excluded from coverage), keep runtime code out of it.
 - `noUncheckedIndexedAccess` is on: typed array reads in hot loops use `as number`, `!` is forbidden.

@@ -14,6 +14,8 @@ A waveform drawn by the visualizer, from the peaks of the waveform data generato
 - **Streaming**: the audio gets processed chunk by chunk. The memory needed does not grow with the length of the track.
 - **A library and a command line tool**, with TypeScript types.
 
+**Try it:** the [demo page](https://chrisweb.github.io/waveform-data-generator/) shows the peaks of a song for every setting, and the code that computes them.
+
 ## Install
 
 ```shell
@@ -268,6 +270,11 @@ npm start
 
 Its [README](examples/server/README.md) has the endpoints and the statuses of its errors.
 
+## Related projects
+
+- [waveform-visualizer](https://github.com/chrisweb/waveform-visualizer) draws the peaks of this library on a canvas, in the browser, and lets people seek in them
+- [web-audio-api-player](https://github.com/chrisweb/web-audio-api-player) plays songs in the browser, tells the waveform how far they are, and goes to the position somebody clicks on
+
 ## Known limitations
 
 - The builtin decoder decodes WAV and MP3 only. RF64 (WAV files larger than 4 GB) and every other format need ffmpeg: with a list of decoders like `[builtinDecoder(), ffmpegDecoder()]`, ffmpeg gets them.
@@ -309,6 +316,8 @@ npm test
 ```
 
 `npm test` builds the library, checks the types and runs the tests with a coverage of 100%. The tests need ffmpeg. To run the tests of one area only: `npm run test-build && node --test-name-pattern="^ffmpeg:" .test-build/test/index.js`. The example server has its own tests: `npm test` in `examples/server`.
+
+The demo page is in `examples/demo`. `npm run demo-peaks` generates its peaks with the package, `npm run test-demo` tests it in Chromium, Firefox and WebKit (`npx playwright install chromium firefox webkit` installs them).
 
 ## Demo song
 
