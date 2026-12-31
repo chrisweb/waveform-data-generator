@@ -2,7 +2,7 @@ import { stat, readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { marked } from 'marked'
-import { generatePeaks, InvalidInputError, WaveformError, type AudioInput, type ChannelMode, type DecoderPlugin, type ErrorFault, type PeaksMethod, type PeaksOptions } from 'waveform-data-generator'
+import { generatePeaks, InvalidInputError, ReadFailedError, WaveformError, type AudioInput, type ChannelMode, type DecoderPlugin, type ErrorFault, type PeaksMethod, type PeaksOptions } from 'waveform-data-generator'
 import { builtinDecoder } from 'waveform-data-generator/builtin'
 import { ffmpegDecoder } from 'waveform-data-generator/ffmpeg'
 
@@ -65,8 +65,14 @@ function peaksOptions(url: URL): PeaksOptions {
 async function isFile(path: string): Promise<boolean> {
     try {
         return (await stat(path)).isFile()
-    } catch {
-        return false
+    } catch (error) {
+        // not there is a 404, anything else (no permission for the audio
+        // directory) a problem of the environment, a 503
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === 'ENOENT' || code === 'ENOTDIR') {
+            return false
+        }
+        throw new ReadFailedError(`the audio directory can not be read (${String(code)})`, { cause: error })
     }
 }
 

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { errorMessage } from '../errors.js'
 import { isDecoderPlugin } from '../generate.js'
 import type { DecoderPlugin } from '../types.js'
 
@@ -83,8 +84,19 @@ function splitSpecifier(specifier: string): { packageName: string, subpath: stri
     return { packageName: parts.slice(0, nameLength).join('/'), subpath: rest === '' ? '.' : `./${rest}` }
 }
 
+/** A package.json on the way to a plugin, one that can not be read is an invalid usage. */
 function readPackageJson(packageDirectory: string): PackageJson {
-    return JSON.parse(readFileSync(join(packageDirectory, 'package.json'), 'utf8')) as PackageJson
+    const path = join(packageDirectory, 'package.json')
+    let packageJson: unknown
+    try {
+        packageJson = JSON.parse(readFileSync(path, 'utf8'))
+    } catch (error) {
+        throw new PluginError(`${path} can not be read: ${errorMessage(error)}`, { cause: error })
+    }
+    if (typeof packageJson !== 'object' || packageJson === null) {
+        throw new PluginError(`${path} is no package.json: it has no object`)
+    }
+    return packageJson
 }
 
 /** The directory and the directories above it, nearest first. */

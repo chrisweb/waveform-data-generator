@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { errorMessage } from '../errors.js';
 import { isDecoderPlugin } from '../generate.js';
 /** A plugin that can not be loaded: a usage error of the command line. */
 export class PluginError extends Error {
@@ -72,8 +73,20 @@ function splitSpecifier(specifier) {
     const rest = parts.slice(nameLength).join('/');
     return { packageName: parts.slice(0, nameLength).join('/'), subpath: rest === '' ? '.' : `./${rest}` };
 }
+/** A package.json on the way to a plugin, one that can not be read is an invalid usage. */
 function readPackageJson(packageDirectory) {
-    return JSON.parse(readFileSync(join(packageDirectory, 'package.json'), 'utf8'));
+    const path = join(packageDirectory, 'package.json');
+    let packageJson;
+    try {
+        packageJson = JSON.parse(readFileSync(path, 'utf8'));
+    }
+    catch (error) {
+        throw new PluginError(`${path} can not be read: ${errorMessage(error)}`, { cause: error });
+    }
+    if (typeof packageJson !== 'object' || packageJson === null) {
+        throw new PluginError(`${path} is no package.json: it has no object`);
+    }
+    return packageJson;
 }
 /** The directory and the directories above it, nearest first. */
 function directoriesUp(directory) {
