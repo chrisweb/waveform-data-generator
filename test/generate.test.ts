@@ -82,7 +82,9 @@ await test('generate: invalid options get reported before the input gets read', 
 })
 
 await test('generate: other errors of a decoder become a DecoderBugError', async () => {
-    for (const [cause, text] of [[new Error('boom'), /boom/], ['a string', /a string/], [undefined, /undefined/]] as const) {
+    // an object without a prototype has no toString
+    const bare = Object.create(null) as object
+    for (const [cause, text] of [[new Error('boom'), /boom/], ['a string', /a string/], [undefined, /undefined/], [bare, /\[object Object\]/]] as const) {
         // eslint-disable-next-line require-yield
         const failing = fakeDecoder('failing', ['wav'], async function* () {
             await Promise.resolve()

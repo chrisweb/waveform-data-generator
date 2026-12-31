@@ -84,6 +84,10 @@ await test('peaks: invalid options are an InvalidOptionError naming the option',
         [{ peaks: Number.NaN }, 'peaks'],
         [{ method: 'max' as PeaksMethod }, 'method'],
         [{ channels: 'left' as 'mix' }, 'channels'],
+        // values a message can not simply turn into text
+        [{ method: Symbol('max') as unknown as PeaksMethod }, 'method'],
+        [{ channels: Symbol('left') as unknown as 'mix' }, 'channels'],
+        [{ peaks: Object.create(null) as number }, 'peaks'],
     ]
     for (const [options, option] of cases) {
         assert.throws(() => computePeaks(audio, options), (error: unknown) => {

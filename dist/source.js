@@ -1,4 +1,4 @@
-import { InvalidArgumentError, ReadFailedError } from './errors.js';
+import { InvalidArgumentError, ReadFailedError, WaveformError } from './errors.js';
 /**
  * Wraps the bytes of the input, so that every source behaves the same:
  * aborting stops waiting for a source that stopped sending, errors of the
@@ -30,7 +30,9 @@ export async function* guardSource(bytes, signal) {
                 result = await Promise.race([iterator.next(), aborted]);
             }
             catch (error) {
-                if (signal?.aborted === true) {
+                // an abort, and an error that already says what went wrong (a
+                // guarded source inside another one), stay as they are
+                if (signal?.aborted === true || error instanceof WaveformError) {
                     throw error;
                 }
                 throw new ReadFailedError('reading the input failed', { cause: error });

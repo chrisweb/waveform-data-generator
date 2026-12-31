@@ -170,6 +170,7 @@ function exitCodeOf(error) {
     if (error.code === 'ERR_INVALID_OPTION') {
         return 2;
     }
-    return exitCodes[error.fault];
+    // a fault this version does not know (an error of a later copy of the package) is a bug
+    return exitCodes[error.fault] ?? 4;
 }
 //# sourceMappingURL=run.js.map
