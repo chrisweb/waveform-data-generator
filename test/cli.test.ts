@@ -182,6 +182,12 @@ await test('cli: an error of a plugin with its own copy of the package keeps its
     assert.equal(stderr, 'ERR_DECODE_FAILED: damaged\n')
 })
 
+await test('cli: an error with a fault this version does not know is a bug, exit code 4', async () => {
+    const { code, stderr } = await cli([demoTrackPath, '--plugin', './test/fixtures/future-fault-plugin'])
+    assert.equal(code, 4)
+    assert.equal(stderr, 'ERR_DECODE_FAILED: a fault of the future\n')
+})
+
 await test('cli: an unexpected error is a bug, exit code 4', async () => {
     let stderr = ''
     const io = {

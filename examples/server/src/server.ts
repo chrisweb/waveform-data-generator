@@ -45,7 +45,8 @@ function statusOf(error: WaveformError): number {
         case 'ERR_UNSUPPORTED_FORMAT':
             return 415
         default:
-            return statusOfFault[error.fault]
+            // a fault this version does not know (an error of a later copy of the package)
+            return (statusOfFault as Partial<Record<string, number>>)[error.fault] ?? 500
     }
 }
 

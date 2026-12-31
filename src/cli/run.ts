@@ -180,5 +180,6 @@ function exitCodeOf(error: unknown): 1 | 2 | 3 | 4 {
     if (error.code === 'ERR_INVALID_OPTION') {
         return 2
     }
-    return exitCodes[error.fault]
+    // a fault this version does not know (an error of a later copy of the package) is a bug
+    return (exitCodes as Partial<Record<string, 1 | 3 | 4>>)[error.fault] ?? 4
 }

@@ -295,3 +295,12 @@ await test('example server: a file of the audio directory that can not be read i
         await rm(lockedDirectory, { recursive: true, force: true })
     }
 })
+
+await test('example server: an error with a fault this version does not know is a 500', async () => {
+    const future = Object.assign(new DecodeFailedError('throwing', 'a fault of the future'), { fault: 'unheard of' })
+    await withServer({ audioDirectory, decoders: [throwing(future)] }, async (ownOrigin) => {
+        const response = await fetch(`${ownOrigin}/peaks?file=868276.ogg`)
+        assert.equal(response.status, 500)
+        assert.deepEqual(await errorOf(response), { code: 'ERR_DECODE_FAILED', fault: 'unheard of' })
+    })
+})

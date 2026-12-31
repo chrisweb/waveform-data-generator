@@ -1,6 +1,18 @@
+/**
+ * Any value as text for a message, also one String() throws on (an object
+ * without a prototype). Internal, not exported by the package.
+ */
+export function safeString(value) {
+    try {
+        return String(value);
+    }
+    catch {
+        return Object.prototype.toString.call(value);
+    }
+}
 /** The message of anything thrown: an Error's message, anything else as text. Internal, not exported by the package. */
 export function errorMessage(error) {
-    return error instanceof Error ? error.message : String(error);
+    return error instanceof Error ? error.message : safeString(error);
 }
 // the same symbol in every copy of this package (the global symbol registry)
 const brand = Symbol.for('waveform-data-generator.WaveformError');

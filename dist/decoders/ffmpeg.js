@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { DecodeFailedError, DecoderUnavailableError, errorMessage, InvalidOptionError, NoAudioError, ReadFailedError, WaveformError } from '../errors.js';
+import { DecodeFailedError, DecoderUnavailableError, errorMessage, InvalidOptionError, NoAudioError, ReadFailedError, safeString, WaveformError } from '../errors.js';
+import { guardSource } from '../source.js';
 import { appendTail, formatExitCode, stderrLimit } from './ffmpeg-output.js';
 import { readFloatWavStream } from './wav-stream.js';
 function ffmpegArguments(input, sampleRate) {
@@ -36,7 +37,9 @@ async function writeTemporaryFile(bytes, signal) {
     try {
         directory = await mkdtemp(join(tmpdir(), 'waveform-data-generator-'));
         const path = join(directory, 'input.mp4');
-        await pipeline(Readable.from(bytes), createWriteStream(path), signal === undefined ? {} : { signal });
+        // guarded like in generatePeaks, for the decoder used directly: an error of
+        // the input is a ReadFailedError, an abort ends a stream that stopped sending
+        await pipeline(Readable.from(guardSource(bytes, signal)), createWriteStream(path), signal === undefined ? {} : { signal });
         return { directory, path };
     }
     catch (error) {
@@ -168,12 +171,12 @@ async function* decodeWithFfmpeg(ffmpegPath, sampleRate, input, options) {
 export function ffmpegDecoder(options = {}) {
     const { sampleRate } = options;
     if (sampleRate !== undefined && (!Number.isSafeInteger(sampleRate) || sampleRate < 1)) {
-        throw new InvalidOptionError('sampleRate', `sampleRate has to be a positive integer, got ${String(sampleRate)}`);
+        throw new InvalidOptionError('sampleRate', `sampleRate has to be a positive integer, got ${safeString(sampleRate)}`);
     }
     // JavaScript callers can give anything, an empty environment variable for example
     const ffmpegPath = options.ffmpegPath ?? 'ffmpeg';
     if (typeof ffmpegPath !== 'string' || ffmpegPath === '' || ffmpegPath.includes('\0')) {
-        throw new InvalidOptionError('ffmpegPath', `ffmpegPath has to be the path of the ffmpeg program, got ${JSON.stringify(ffmpegPath)}`);
+        throw new InvalidOptionError('ffmpegPath', `ffmpegPath has to be the path of the ffmpeg program, got ${typeof ffmpegPath === 'string' ? JSON.stringify(ffmpegPath) : safeString(ffmpegPath)}`);
     }
     return {
         name: 'ffmpeg',

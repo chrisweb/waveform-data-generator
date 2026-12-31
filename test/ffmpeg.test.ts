@@ -64,7 +64,7 @@ await test('ffmpeg: an invalid sample rate is an InvalidOptionError', () => {
 
 await test('ffmpeg: an empty ffmpegPath is an InvalidOptionError, not a bug of the decoder', () => {
     // like ffmpegPath: process.env.FFMPEG_PATH with an empty variable
-    for (const ffmpegPath of ['', 'ff\u0000mpeg', 42]) {
+    for (const ffmpegPath of ['', 'ff\u0000mpeg', 42, 10n, Object.create(null) as unknown]) {
         assert.throws(() => ffmpegDecoder({ ffmpegPath: ffmpegPath as string }), (error: unknown) => error instanceof InvalidOptionError && error.option === 'ffmpegPath')
     }
 })
@@ -401,5 +401,51 @@ await test('ffmpeg: a temporary directory that can not be removed neither loses 
                 await originalRm(join(tmpdir(), entry), { recursive: true, force: true })
             }
         }
+    })
+})
+
+await test('ffmpeg: an mp4 of the decoder used directly whose stream fails is a ReadFailedError', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const m4aPath = join(directory, 'sine.m4a')
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'aac', m4aPath])
+        const m4a = new Uint8Array(await readFile(m4aPath))
+        const before = await temporaryEntries()
+        const chunks = decoder.decode({ bytes: breaksOff(m4a, 2000) }, { format: 'mp4' })
+        await assert.rejects(async () => {
+            for await (const chunk of chunks) {
+                assert.ok(chunk.sampleRate > 0)
+            }
+        }, (error: unknown) => {
+            assert.ok(error instanceof ReadFailedError, String(error))
+            assert.equal((error.cause as Error).message, 'connection lost')
+            return true
+        })
+        assert.deepEqual(await temporaryEntries(), before)
+    })
+})
+
+await test('ffmpeg: aborting the decoder used directly while a stream that stopped sending fills the temporary file does not wait forever', async () => {
+    await withTemporaryDirectory(async (directory) => {
+        const m4aPath = join(directory, 'sine.m4a')
+        execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'aac', m4aPath])
+        const m4a = new Uint8Array(await readFile(m4aPath))
+        const before = await temporaryEntries()
+        const controller = new AbortController()
+        // sends the first bytes, then nothing
+        async function* stalls(): AsyncGenerator<Uint8Array> {
+            yield await Promise.resolve(m4a.slice(0, 1000))
+            controller.abort()
+            await new Promise(() => undefined)
+        }
+        const chunks = decoder.decode({ bytes: stalls() }, { format: 'mp4', signal: controller.signal })
+        const decoding = (async () => {
+            for await (const chunk of chunks) {
+                assert.ok(chunk.sampleRate > 0)
+            }
+        })()
+        // without the fix this waits forever: give up after 5 seconds
+        const outcome = await Promise.race([decoding.then(() => 'decoded', (error: unknown) => (error as Error).name), setTimeout(5000, 'still waiting after 5 seconds')])
+        assert.equal(outcome, 'AbortError')
+        assert.deepEqual(await temporaryEntries(), before)
     })
 })
