@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>waveform-data-generator: try it</title>
+    <meta name="description" content="See the peaks waveform-data-generator computes for a song, with every setting. A Node.js library and command line tool that turns audio files into the peaks of a waveform.">
+    <meta name="color-scheme" content="light dark">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23f222ff' d='M1 5h2v3H1zm4-3h2v6H5zm4 2h2v4H9zm4-2h2v6h-2z'/%3E%3Cpath fill='%23ff901f' d='M1 8h2v3H1zm4 0h2v6H5zm4 0h2v4H9zm4 0h2v5h-2z'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="./demo.css">
+</head>
+<body>
+
+    <header class="top">
+        <p class="name">waveform-data-generator</p>
+        <nav aria-label="Project">
+            <a href="https://github.com/chrisweb/waveform-data-generator">GitHub</a>
+            <a href="https://www.npmjs.com/package/waveform-data-generator">npm</a>
+        </nav>
+    </header>
+
+    <main>
+
+        <h1>Turn audio files into the peaks of a waveform, in Node.js</h1>
+
+        <div class="horizon">
+            <div class="container" id="container"><canvas id="waveform"></canvas></div>
+        </div>
+
+        <div class="player">
+            <button type="button" id="play">Play</button>
+            <p><span id="time">0:00</span> of <span id="duration">0:00</span></p>
+            <p class="hint">Drag, click or use the arrow keys.</p>
+            <p class="hint" id="credit">Music by <a href="https://karlcasey.bandcamp.com/track/athena">Karl Casey @ White Bat Audio</a>: Athena, <a href="https://creativecommons.org/licenses/by/4.0/" rel="license">CC BY 4.0</a>, converted to a smaller file.</p>
+            <p class="hint" id="song-error" role="alert"></p>
+            <audio id="song"></audio>
+        </div>
+
+        <div class="workbench">
+
+            <form id="settings">
+
+                <fieldset>
+                    <legend>Peaks</legend>
+                    <label>Number of peaks
+                        <select name="peaks">
+                            <option value="50">50</option>
+                            <option value="100">100</option>
+                            <option value="200" selected>200</option>
+                            <option value="400">400</option>
+                            <option value="800">800</option>
+                        </select>
+                    </label>
+                    <label>Method
+                        <select name="method">
+                            <option value="average">Average</option>
+                            <option value="rms">RMS</option>
+                        </select>
+                    </label>
+                    <label>Channels
+                        <select name="channels">
+                            <option value="mix">Mix</option>
+                            <option value="separate">Separate</option>
+                        </select>
+                    </label>
+                    <p class="hint">Average is the mean of the sample values, RMS the root mean square. Mix gives one list of peaks for both channels, separate a list per channel: the left one above the line, the right one below.</p>
+                    <p class="hint" id="peaks-error" role="alert"></p>
+                </fieldset>
+
+                <fieldset>
+                    <legend>This page</legend>
+                    <label>Theme
+                        <select name="theme">
+                            <option value="">Like the system</option>
+                            <option value="light">Light</option>
+                            <option value="dark">Dark</option>
+                        </select>
+                    </label>
+                    <p class="hint">The package runs in Node.js, not in browsers: the peaks on this page got generated ahead of time, with the code next to the settings, for every one of them.</p>
+                </fieldset>
+
+            </form>
+
+            <section class="code" aria-labelledby="code-title">
+                <div class="code-head">
+                    <h2 id="code-title">Your code</h2>
+                    <button type="button" id="copy" class="quiet">Copy code</button>
+                </div>
+                <pre tabindex="0" aria-labelledby="code-title"><code id="code"></code></pre>
+                <p class="hint">On the command line: <code id="command"></code></p>
+                <p class="hint">Install it with <code>npm i waveform-data-generator@beta</code>. It runs in Node.js 20 and newer: on a server, in a serverless function or on the command line. The waveform on this page is drawn by <a href="https://github.com/chrisweb/waveform-visualizer">waveform-visualizer</a>.</p>
+            </section>
+
+        </div>
+
+        <section class="projects" aria-labelledby="projects-title">
+            <h2 id="projects-title">Goes well with</h2>
+            <ul>
+                <li>
+                    <a href="https://github.com/chrisweb/waveform-visualizer">Waveform visualizer</a>
+                    <p>Draws the peaks of this library on a canvas, in the browser, and lets people seek in them.</p>
+                </li>
+                <li>
+                    <a href="https://github.com/chrisweb/web-audio-api-player">Web audio API player</a>
+                    <p>Plays songs in the browser, tells the waveform how far they are, and goes to the position somebody clicks on.</p>
+                </li>
+            </ul>
+        </section>
+
+    </main>
+
+    <script type="module" src="./demo.js"></script>
+
+</body>
+</html>

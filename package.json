@@ -42,7 +42,10 @@
         "test": "npm run build && npm run typecheck && npm run test-coverage",
         "test-build": "tsc -p tsconfig.test.json",
         "test-api": "npm run test-build && node .test-build/test/index.js",
-        "test-coverage": "c8 npm run test-api"
+        "test-coverage": "c8 npm run test-api",
+        "demo-peaks": "node scripts/demo-peaks.js",
+        "demo-build": "node -e \"const fs = require('node:fs'); fs.rmSync('.demo-build', { recursive: true, force: true }); fs.cpSync('examples/demo', '.demo-build', { recursive: true }); fs.cpSync('node_modules/waveform-visualizer/dist', '.demo-build/waveform-visualizer', { recursive: true })\"",
+        "test-demo": "npm run demo-build && node --test --test-timeout=60000 test/demo/demo.test.js"
     },
     "repository": {
         "type": "git",
@@ -72,9 +75,13 @@
         "@types/node": "20.19.43",
         "c8": "12.0.0",
         "eslint": "10.17.0",
+        "globals": "17.15.1",
         "jiti": "2.7.0",
+        "playwright": "1.66.1",
+        "sirv": "3.0.2",
         "typescript": "6.0.3",
-        "typescript-eslint": "8.79.0"
+        "typescript-eslint": "8.79.0",
+        "waveform-visualizer": "5.0.0-beta.2"
     },
     "dependencies": {
         "@audio/decode-wav": "2.0.1",

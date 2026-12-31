@@ -15,3 +15,6 @@ plans/
 
 # compiled tests
 .test-build/
+
+# the demo page together with the build of waveform-visualizer
+.demo-build/
