@@ -12,7 +12,7 @@
         "test": "node --test test/server.test.ts"
     },
     "dependencies": {
-        "marked": "18.4.1",
+        "marked": "18.4.5",
         "waveform-data-generator": "file:../.."
     },
     "devDependencies": {

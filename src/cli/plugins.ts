@@ -150,7 +150,7 @@ export async function loadPlugin(name: string, directory: string): Promise<Decod
         throw new PluginError(`the plugin ${name} could not be loaded: ${String(error)}`, { cause: error })
     }
     const exported = module.default
-    const plugin: unknown = typeof exported === 'function' ? (exported as () => unknown)() : exported
+    const plugin = typeof exported === 'function' ? (exported as () => unknown)() : exported
     if (!isDecoderPlugin(plugin)) {
         throw new PluginError(`the default export of the plugin ${name} is no decoder plugin`)
     }
