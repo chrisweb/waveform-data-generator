@@ -332,6 +332,8 @@ npm test
 
 The demo page is in `examples/demo`. `npm run demo-peaks` generates its peaks with the package, `npm run test-demo` tests it in Chromium, Firefox and WebKit (`npx playwright install chromium firefox webkit` installs them).
 
+To contribute, [CONTRIBUTING.md](CONTRIBUTING.md) explains the branches, the commit messages, the tests and what a bug report needs.
+
 ## Demo song
 
 The demo file `demo/868276.ogg` (it contains MP3 audio despite its extension) is the song "[Hasta Abajo](https://www.jamendo.com/track/868276/hasta-abajo)" by [Kellee Maize](https://www.jamendo.com/artist/357359/kellee-maize), released under [CC BY-SA](https://creativecommons.org/licenses/by-sa/2.0/).

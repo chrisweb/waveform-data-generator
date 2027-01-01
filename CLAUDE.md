@@ -28,6 +28,8 @@ Every release follows these steps:
 5. After a release, publish a release note on GitHub with its releases tool (`gh release create`).
 6. When the stable release is done, mark the ticket as resolved, with a reference to the PR (closes PR #XY).
 
+`CONTRIBUTING.md` explains the same process to contributors (and the commands below): keep it in step. The issue forms are in `.github/ISSUE_TEMPLATE`; with 2.0.0 stable, their README link changes from `beta` to `main`.
+
 In the PR description, refer to the ticket with `refs #N`, not `closes #N`: GitHub closes a ticket as soon as a PR with `closes #N` gets merged into `main`, which is before the release is done.
 
 Plans and design documents (brainstorming specs, implementation plans) go into `plans/`, which is git-ignored: they stay local and never get committed. Use it instead of the default locations of planning skills (like `docs/superpowers/`).
