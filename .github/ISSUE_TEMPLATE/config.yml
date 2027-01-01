@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 📖 README
+    url: https://github.com/chrisweb/waveform-data-generator/blob/beta/README.md
+    about: The documentation of version 2, the errors, the command line and the decoder plugins.
+  - name: 🎧 Demo page
+    url: https://chrisweb.github.io/waveform-data-generator/
+    about: The peaks of a song for every setting, and the code that computes them.

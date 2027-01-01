@@ -1,0 +1,68 @@
+name: 🐛 Bug report
+description: Something does not work the way the README says, or an error has the wrong code or fault
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time to report it! Please check the [known limitations](https://github.com/chrisweb/waveform-data-generator/blob/beta/README.md#known-limitations) and the [open issues](https://github.com/chrisweb/waveform-data-generator/issues) first.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: For peaks that look wrong, the peaks you got and why you expected others.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The code or the command line, as short as possible. The audio file if you can share it (drag it in here), otherwise its format, its length, and how it was made.
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: The error
+      description: Its code, its fault and its message (`error.code`, `error.fault`, `error.message`), or what the command line wrote to stderr and its exit code.
+      render: text
+  - type: dropdown
+    id: decoder
+    attributes:
+      label: Decoder
+      options:
+        - builtin
+        - ffmpeg
+        - both, in a list
+        - a decoder plugin
+        - the command line, --decoder ffmpeg (the default)
+        - the command line, --decoder builtin
+        - the command line, --decoder auto
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of waveform-data-generator
+      description: "`npm ls waveform-data-generator`, or `npx waveform-data-generator --version`"
+      placeholder: 2.0.0-beta.4
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Version of Node.js
+      description: "`node --version`"
+      placeholder: v26.0.0
+    validations:
+      required: true
+  - type: input
+    id: ffmpeg
+    attributes:
+      label: Version of ffmpeg
+      description: With the ffmpeg decoder, the first line of `ffmpeg -version`.
+  - type: input
+    id: system
+    attributes:
+      label: Operating system
+      placeholder: Ubuntu 24.04, Windows 11, macOS 15, a serverless function of ...

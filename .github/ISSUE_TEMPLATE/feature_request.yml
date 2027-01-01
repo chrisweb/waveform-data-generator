@@ -1,0 +1,21 @@
+name: 📑 Feature request
+description: A new feature, or an improvement of one
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like, and why?
+      description: The problem it solves for you, or what it would let you do.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How could it look?
+      description: The code, the options or the command line you have in mind.
+  - type: textarea
+    id: elsewhere
+    attributes:
+      label: Elsewhere
+      description: A similar feature in another library or tool, or what you use today instead.
