@@ -1,32 +1,26 @@
 [![npm beta version](https://img.shields.io/npm/v/waveform-data-generator/beta)](https://www.npmjs.com/package/waveform-data-generator)
+[![CI](https://github.com/chrisweb/waveform-data-generator/actions/workflows/ci.yml/badge.svg?branch=beta)](https://github.com/chrisweb/waveform-data-generator/actions/workflows/ci.yml?query=branch%3Abeta)
+[![Node.js version](https://img.shields.io/node/v/waveform-data-generator/beta)](https://www.npmjs.com/package/waveform-data-generator)
 [![license](https://img.shields.io/github/license/chrisweb/waveform-data-generator)](LICENSE)
 
 # waveform-data-generator
 
 Computes the peaks of audio files: a short list of loudness values, integers from 0 to 100, that a visualizer draws as a waveform. My [waveform-visualizer](https://github.com/chrisweb/waveform-visualizer) is one.
 
-![waveform example image](https://raw.githubusercontent.com/chrisweb/waveform-visualizer/master/docs/images/waveform_example.png)
+[![The peaks of a song, drawn as a waveform](https://chrisweb.github.io/waveform-data-generator/waveform.png)](https://chrisweb.github.io/waveform-data-generator/)
 
-A waveform drawn by the visualizer, from the peaks of the waveform data generator.
+The peaks of a song, computed by this package and drawn by waveform-visualizer on the [demo page](https://chrisweb.github.io/waveform-data-generator/).
 
 - **Server-side only**: it runs in Node.js 20 and newer (command line tools, servers, serverless functions like the ones of Vercel), not in browsers.
 - **Two ways to decode audio**: with [ffmpeg](https://ffmpeg.org/), for every format ffmpeg reads, or in-process without any program to install, for WAV and MP3.
 - **Streaming**: the audio gets processed chunk by chunk. The memory needed does not grow with the length of the track.
 - **A library and a command line tool**, with TypeScript types.
 
-**Try it:** the [demo page](https://chrisweb.github.io/waveform-data-generator/) shows the peaks of a song for every setting, and the code that computes them.
-
-## Install
+## Quick start
 
 ```shell
 npm install waveform-data-generator
 ```
-
-It is an ES module. CommonJS code can `require()` it in Node.js 20.19 and newer.
-
-The ffmpeg decoder needs [ffmpeg](https://ffmpeg.org/download.html): `ffmpeg` has to be in the PATH, or its path gets passed as `ffmpegPath`. The builtin decoder needs nothing else.
-
-## Usage
 
 ```js
 import { generatePeaks } from 'waveform-data-generator'
@@ -37,7 +31,26 @@ const result = await generatePeaks('song.mp3', { decoder: builtinDecoder() })
 console.log(result.peaks) // [36, 43, 15, ...] 200 integers from 0 to 100
 ```
 
-With ffmpeg, for any format ffmpeg reads:
+Or on the command line: `npx waveform-data-generator song.mp3`. The [demo page](https://chrisweb.github.io/waveform-data-generator/) shows the peaks of a song for every setting, and the code that computes them.
+
+It is an ES module. CommonJS code can `require()` it in Node.js 20.19 and newer. The builtin decoder of the example needs nothing else. The ffmpeg decoder needs [ffmpeg](https://ffmpeg.org/download.html): `ffmpeg` has to be in the PATH, or its path gets passed as `ffmpegPath`.
+
+## Contents
+
+- [Usage](#usage): the inputs, the options, the result, the TypeScript types, the decoders, audio that is already decoded
+- [Command line](#command-line)
+- [Errors](#errors)
+- [Decoder plugins](#decoder-plugins)
+- [Example server](#example-server)
+- [Related projects](#related-projects)
+- [Known limitations](#known-limitations)
+- [Changes since 2.0.0-beta.1](#changes-since-200-beta1)
+- [Migrating from version 1](#migrating-from-version-1)
+- [Development](#development)
+
+## Usage
+
+The quick start decodes with the builtin decoder, in-process, for WAV and MP3. With ffmpeg, for any format ffmpeg reads:
 
 ```js
 import { generatePeaks } from 'waveform-data-generator'
@@ -123,57 +136,6 @@ import { computePeaks } from 'waveform-data-generator'
 const result = computePeaks({ channelData: [left, right], sampleRate: 44100 }, { peaks: 100 })
 ```
 
-### Errors
-
-Every error is a `WaveformError`. Its `code` says what went wrong, its `fault` whose problem it is:
-
-- `input`: the audio, or the values given to the call. Tell the user what is wrong. The same input fails again.
-- `environment`: something outside the call, like ffmpeg, the permissions of a file, the disk, the network, or the server of a download. Try again later, or alert whoever runs it.
-- `bug`: code. The calling code passed something of the wrong type, a decoder plugin broke its contract, or this package has a bug. Report it. Trying again does not help.
-
-| Code | Class | Fault | When |
-| --- | --- | --- | --- |
-| `ERR_INVALID_ARGUMENT` | `InvalidArgumentError` | bug | an argument of the wrong type: the input, `decoder`, `signal`, or the audio given to `computePeaks`; `argument` names it |
-| `ERR_INVALID_OPTION` | `InvalidOptionError` | input | an option with an invalid value, `option` names it |
-| `ERR_INVALID_INPUT` | `InvalidInputError` | input | a file that does not exist, a path that is no file or no valid path, a URL that names no file or has another protocol than `file:`, `http:` or `https:` |
-| `ERR_READ_FAILED` | `ReadFailedError` | environment | a file that can not be read (the message says why, for example `EACCES`), a stream that fails |
-| `ERR_DOWNLOAD_FAILED` | `DownloadFailedError` | input for a 4xx status, except 408 and 429; else environment | a download that failed, see `url`, and `status` (undefined when there was no response) |
-| `ERR_UNSUPPORTED_FORMAT` | `UnsupportedFormatError` | input | a format none of the decoders can decode, see `format` and `decoders` |
-| `ERR_DECODE_FAILED` | `DecodeFailedError` | input | damaged or invalid audio data, `decoder` names the decoder; with ffmpeg, the message has its explanation |
-| `ERR_NO_AUDIO` | `NoAudioError` | input | an empty input, no samples, or no audio stream (an image, a video without sound) |
-| `ERR_NOT_ENOUGH_SAMPLES` | `NotEnoughSamplesError` | input | fewer samples than peaks |
-| `ERR_DECODER_UNAVAILABLE` | `DecoderUnavailableError` | environment | a decoder that can not do its work: ffmpeg is missing, was stopped by a signal, is no ffmpeg, or its temporary file can not be written |
-| `ERR_DECODER_BUG` | `DecoderBugError` | bug | a decoder that broke the [plugin contract](#decoder-plugins) |
-| `ERR_INTERNAL` | `InternalError` | bug | a bug of this package, please [report it](https://github.com/chrisweb/waveform-data-generator/issues) |
-
-When another error caused the error, `cause` has it.
-
-```js
-import { generatePeaks, WaveformError } from 'waveform-data-generator'
-
-try {
-    await generatePeaks('song.mp3', { decoder })
-} catch (error) {
-    if (!(error instanceof WaveformError)) {
-        // an abort: the reason of the AbortSignal
-        throw error
-    }
-    switch (error.fault) {
-        case 'input':
-            // tell the user, error.message says what is wrong
-            break
-        case 'environment':
-            // try again later, or alert whoever runs it
-            break
-        case 'bug':
-            // report it, with error.cause
-            break
-    }
-}
-```
-
-`instanceof WaveformError` recognizes the errors of every copy of this package, also those of a plugin that brings its own copy. Tell them apart by `code` and `fault`: the `instanceof` of a subclass only recognizes the errors of its own copy. `code` and `fault` are plain fields, they stay when an error gets turned into JSON.
-
 ## Command line
 
 ```shell
@@ -226,6 +188,57 @@ waveform-data-generator).
 The peaks go to stdout. When something fails, the code and the message of the error go to stderr.
 
 The 7 positional parameters of version 1 (`node cli ./downloads 868276 ogg 200 local json false`) still work for local files, with a deprecation warning.
+
+## Errors
+
+Every error is a `WaveformError`. Its `code` says what went wrong, its `fault` whose problem it is:
+
+- `input`: the audio, or the values given to the call. Tell the user what is wrong. The same input fails again.
+- `environment`: something outside the call, like ffmpeg, the permissions of a file, the disk, the network, or the server of a download. Try again later, or alert whoever runs it.
+- `bug`: code. The calling code passed something of the wrong type, a decoder plugin broke its contract, or this package has a bug. Report it. Trying again does not help.
+
+| Code | Class | Fault | When |
+| --- | --- | --- | --- |
+| `ERR_INVALID_ARGUMENT` | `InvalidArgumentError` | bug | an argument of the wrong type: the input, `decoder`, `signal`, or the audio given to `computePeaks`; `argument` names it |
+| `ERR_INVALID_OPTION` | `InvalidOptionError` | input | an option with an invalid value, `option` names it |
+| `ERR_INVALID_INPUT` | `InvalidInputError` | input | a file that does not exist, a path that is no file or no valid path, a URL that names no file or has another protocol than `file:`, `http:` or `https:` |
+| `ERR_READ_FAILED` | `ReadFailedError` | environment | a file that can not be read (the message says why, for example `EACCES`), a stream that fails |
+| `ERR_DOWNLOAD_FAILED` | `DownloadFailedError` | input for a 4xx status, except 408 and 429; else environment | a download that failed, see `url`, and `status` (undefined when there was no response) |
+| `ERR_UNSUPPORTED_FORMAT` | `UnsupportedFormatError` | input | a format none of the decoders can decode, see `format` and `decoders` |
+| `ERR_DECODE_FAILED` | `DecodeFailedError` | input | damaged or invalid audio data, `decoder` names the decoder; with ffmpeg, the message has its explanation |
+| `ERR_NO_AUDIO` | `NoAudioError` | input | an empty input, no samples, or no audio stream (an image, a video without sound) |
+| `ERR_NOT_ENOUGH_SAMPLES` | `NotEnoughSamplesError` | input | fewer samples than peaks |
+| `ERR_DECODER_UNAVAILABLE` | `DecoderUnavailableError` | environment | a decoder that can not do its work: ffmpeg is missing, was stopped by a signal, is no ffmpeg, or its temporary file can not be written |
+| `ERR_DECODER_BUG` | `DecoderBugError` | bug | a decoder that broke the [plugin contract](#decoder-plugins) |
+| `ERR_INTERNAL` | `InternalError` | bug | a bug of this package, please [report it](https://github.com/chrisweb/waveform-data-generator/issues) |
+
+When another error caused the error, `cause` has it.
+
+```js
+import { generatePeaks, WaveformError } from 'waveform-data-generator'
+
+try {
+    await generatePeaks('song.mp3', { decoder })
+} catch (error) {
+    if (!(error instanceof WaveformError)) {
+        // an abort: the reason of the AbortSignal
+        throw error
+    }
+    switch (error.fault) {
+        case 'input':
+            // tell the user, error.message says what is wrong
+            break
+        case 'environment':
+            // try again later, or alert whoever runs it
+            break
+        case 'bug':
+            // report it, with error.cause
+            break
+    }
+}
+```
+
+`instanceof WaveformError` recognizes the errors of every copy of this package, also those of a plugin that brings its own copy. Tell them apart by `code` and `fault`: the `instanceof` of a subclass only recognizes the errors of its own copy. `code` and `fault` are plain fields, they stay when an error gets turned into JSON.
 
 ## Decoder plugins
 
